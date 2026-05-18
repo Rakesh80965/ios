@@ -1,0 +1,50 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build output
+/.next/
+/out/
+/build
+
+# Misc
+.DS_Store
+*.pem
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+dev.log
+server.log
+
+# Env files
+.env*.local
+.env
+
+# Vercel
+.vercel
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+
+# Local-only YouTube extractor binary (per-machine, not portable across OS)
+bin/yt-dlp*
+
+# play-dl writes the YouTube player.js into the project root for signature
+# decryption. It's transient cache — regenerated on demand.
+*-player-script.js
+
+# Personal Claude Code settings
+.claude/
+
+# OS
+Thumbs.db
