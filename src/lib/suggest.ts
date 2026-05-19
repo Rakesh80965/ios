@@ -2,10 +2,6 @@ import { saavn } from "@/lib/saavn";
 import { normalizeAlbum, normalizeArtistDetail, normalizeSong } from "@/lib/normalize";
 import type { Song } from "@/lib/types";
 
-/**
- * Hydrate a song id (short id or perma slug) into a full Song with album/artist refs.
- * Tries song.getDetails first (numeric/short ids), then webapi.get?type=song (slugs).
- */
 async function hydrateSeed(id: string): Promise<Song | null> {
   try {
     const r = (await saavn.song(id)) as { songs?: Record<string, unknown>[] } | null;
@@ -20,112 +16,159 @@ async function hydrateSeed(id: string): Promise<Song | null> {
   return null;
 }
 
-/** Pull all candidate songs from one seed: album siblings + top-artist songs. */
-async function poolFromSeed(seed: Song): Promise<Song[]> {
-  const out: Song[] = [];
+/** Cap per-source contribution so one seed can't dominate. */
+const PER_SEED_CAP = 8;
+
+interface Candidate {
+  song: Song;
+  score: number;
+  /** Which seed (artist id) produced this candidate. Used for variety re-rank. */
+  artistKey: string;
+}
+
+async function poolFromSeed(seed: Song, lang?: string): Promise<Candidate[]> {
+  const out: Candidate[] = [];
+  const primary = seed.artists.find((a) => a.id);
+  const artistKey = primary?.id || seed.primaryArtists || seed.album?.id || seed.id;
+
+  // 1. Sibling tracks from the same album (highest signal: same producer/era)
   if (seed.album?.id) {
     try {
       const a = (await saavn.album(seed.album.id)) as Record<string, unknown> | null;
       if (a) {
         const album = normalizeAlbum(a);
-        for (const s of album.songs ?? []) out.push(s);
+        album.songs?.slice(0, 6).forEach((s, i) => {
+          const langBonus = lang && s.language === lang ? 0.3 : 0;
+          out.push({
+            song: s,
+            score: 1.6 - i * 0.08 + langBonus, // top of album wins
+            artistKey,
+          });
+        });
       }
     } catch {}
   }
-  const primary = seed.artists.find((a) => a.id);
+
+  // 2. Top songs by the primary artist (broader exploration)
   if (primary?.id) {
     try {
-      const a = (await saavn.artist(primary.id)) as Record<string, unknown> | null;
+      const a = (await saavn.artistById(primary.id)) as Record<string, unknown> | null;
       if (a) {
         const artist = normalizeArtistDetail(a);
-        for (const s of artist.topSongs ?? []) out.push(s);
+        artist.topSongs?.slice(0, PER_SEED_CAP).forEach((s, i) => {
+          const langBonus = lang && s.language === lang ? 0.3 : 0;
+          out.push({
+            song: s,
+            score: 1.2 - i * 0.06 + langBonus,
+            artistKey,
+          });
+        });
       }
     } catch {}
   }
+
   return out;
 }
 
-interface Scored {
-  song: Song;
-  score: number;
+/** Re-rank so no single artist owns more than ~3 of the top 20 slots. */
+function diversifyByArtist(items: Candidate[], maxPerArtist = 3): Candidate[] {
+  // First sort by score so highest-scoring still tend to land near top.
+  const sorted = items.slice().sort((a, b) => b.score - a.score);
+  const result: Candidate[] = [];
+  const overflow: Candidate[] = [];
+  const counts = new Map<string, number>();
+  for (const c of sorted) {
+    const n = counts.get(c.artistKey) ?? 0;
+    if (n < maxPerArtist) {
+      counts.set(c.artistKey, n + 1);
+      result.push(c);
+    } else {
+      overflow.push(c);
+    }
+  }
+  // Append leftover items at the end (for very repetitive pools).
+  return [...result, ...overflow];
 }
 
 /**
- * Build a suggestion pool from MULTIPLE seeds (current track + top played +
- * liked). Songs that appear in multiple seed pools score higher (they're
- * thematically central to the user's taste). We then weighted-shuffle so the
- * top of the list isn't always the same.
+ * Build a suggestion pool from MULTIPLE seeds. Algorithm:
  *
- * `excludeIds` covers songs already in the user's queue and recently-played.
+ * 1. Hydrate seeds; pick the dominant language from them as a bias signal.
+ * 2. For each seed: pull album-siblings (top 6) + artist-top-songs (top 8).
+ *    Cap per-source so one seed can't flood the results.
+ * 3. Score each candidate: cross-seed overlap boosts score (songs that show
+ *    up under multiple seeds are likely centrally relevant).
+ * 4. Dedupe by name+duration (catches compilation duplicates).
+ * 5. Diversify: no single artist owns more than 3 of the top slots.
+ * 6. Weighted-shuffle the top tier so the order varies each call.
  */
 export async function buildSuggestions(
   seedIds: string[],
   excludeIds: Set<string> = new Set(),
   maxResults = 25,
 ): Promise<Song[]> {
-  // Dedupe seeds. Cap at 4 to keep latency reasonable.
   const uniqueSeeds = Array.from(new Set(seedIds.filter(Boolean))).slice(0, 4);
   if (uniqueSeeds.length === 0) return [];
 
-  // Hydrate seeds in parallel
   const hydrated = (await Promise.all(uniqueSeeds.map(hydrateSeed))).filter(
     (s): s is Song => s !== null,
   );
   if (hydrated.length === 0) return [];
 
-  // The seeds themselves should never appear in the output.
+  // Pick the most-frequent language across the hydrated seeds as a soft bias.
+  const langCounts = new Map<string, number>();
+  for (const s of hydrated) {
+    if (s.language) langCounts.set(s.language, (langCounts.get(s.language) ?? 0) + 1);
+  }
+  const dominantLang = Array.from(langCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
+
+  // Seeds and their songs go in the exclude set
   const exclude = new Set(excludeIds);
   for (const s of hydrated) exclude.add(s.id);
 
-  // Track each seed's preferred language to bias the language distribution.
-  const seedLanguages = new Set(hydrated.map((s) => s.language).filter(Boolean));
+  // Pull pools from all seeds in parallel
+  const pools = await Promise.all(hydrated.map((s) => poolFromSeed(s, dominantLang)));
 
-  // Fetch candidate pools from all seeds in parallel.
-  const pools = await Promise.all(hydrated.map(poolFromSeed));
-
-  // Score: songs that appear across multiple seed pools = high relevance.
-  // De-duplicate by name + duration (recording fingerprint).
-  const scored = new Map<string, Scored>();
+  // Combine + dedupe by name+duration (recording fingerprint)
+  const seen = new Set<string>();
   const idsSeen = new Set<string>();
+  const combined = new Map<string, Candidate>();
 
   pools.forEach((pool, seedIdx) => {
-    // Earlier seeds (current track) carry slightly more weight than later (liked songs)
-    const seedWeight = 1.0 - seedIdx * 0.15;
-    pool.forEach((song, posInPool) => {
-      if (!song.id || !song.name) return;
-      if (exclude.has(song.id) || idsSeen.has(song.id)) return;
+    // Slight weight falloff for later seeds (current track > top played > liked)
+    const seedWeight = 1.0 - seedIdx * 0.12;
+    for (const c of pool) {
+      const { song } = c;
+      if (!song.id || !song.name) continue;
+      if (exclude.has(song.id) || idsSeen.has(song.id)) continue;
       const key = `${song.name.toLowerCase().trim()}|${song.duration}`;
-      const existing = scored.get(key);
-      // Boost songs in seed's preferred language.
-      const langBoost = song.language && seedLanguages.has(song.language) ? 0.4 : 0;
-      // Earlier positions in a pool (top-of-album, top-songs) score higher.
-      const positionBoost = Math.max(0, 1 - posInPool / 20);
-      const delta = seedWeight + positionBoost + langBoost;
+      const existing = combined.get(key);
+      const adjusted = c.score * seedWeight;
       if (existing) {
-        existing.score += delta;
+        // Cross-seed boost: songs that show up under multiple seeds rise.
+        existing.score += adjusted * 0.7;
       } else {
-        scored.set(key, { song, score: delta });
+        seen.add(key);
         idsSeen.add(song.id);
+        combined.set(key, { ...c, score: adjusted });
       }
-    });
+    }
   });
 
-  // Sort by score, then weighted-shuffle the top tier so the user doesn't see
-  // the same order every time even with stable scores.
-  const ranked = Array.from(scored.values()).sort((a, b) => b.score - a.score);
+  let ranked = Array.from(combined.values());
 
-  // Take 2x the requested count from the top, weighted-shuffle, then trim.
+  // Diversify so no one artist dominates
+  ranked = diversifyByArtist(ranked, 3);
+
+  // Oversample then weighted-shuffle the top tier for variety on each call
   const oversample = Math.min(ranked.length, maxResults * 2);
   const tier = ranked.slice(0, oversample);
-
-  // Fisher-Yates with score-bias: items with higher score are more likely to land near the top.
   for (let i = tier.length - 1; i > 0; i--) {
-    // Bias the swap target toward earlier positions when item i has high score.
     const bias = tier[i].score / (tier[0]?.score || 1);
-    const j = Math.floor(Math.random() * (i + 1) * (0.6 + bias * 0.4));
+    const j = Math.floor(Math.random() * (i + 1) * (0.55 + bias * 0.45));
     const safeJ = Math.min(j, i);
     [tier[i], tier[safeJ]] = [tier[safeJ], tier[i]];
   }
 
-  return tier.slice(0, maxResults).map((s) => s.song);
+  return tier.slice(0, maxResults).map((c) => c.song);
 }

@@ -131,9 +131,10 @@ export function normalizePlaylist(raw: Raw): Playlist {
 }
 
 export function normalizeArtistCard(raw: Raw): ArtistDetail {
-  const slug = slugFromUrl(str(raw.perma_url ?? raw.url));
+  // Artists use NUMERIC ids (e.g. 459320). We hit artist.getArtistPageDetails
+  // with that id directly — slugs don't work for artists on JioSaavn.
   return {
-    id: slug || str(raw.id ?? raw.artistid),
+    id: str(raw.id ?? raw.artistid),
     name: decodeHtml(str(raw.name ?? raw.title)),
     image: upscaleImage(str(raw.image)),
     followerCount: num(raw.follower_count ?? raw.fan_count),
@@ -142,8 +143,19 @@ export function normalizeArtistCard(raw: Raw): ArtistDetail {
 }
 
 export function normalizeArtistDetail(raw: Raw): ArtistDetail {
-  const topSongs = ((raw.topSongs as Raw[] | undefined) ?? []).map(normalizeSong);
-  const topAlbums = ((raw.topAlbums as Raw[] | undefined) ?? []).map(normalizeAlbum);
+  // Handle BOTH response shapes:
+  // 1. webapi.get?type=artist — has topSongs / topAlbums arrays
+  // 2. artist.getArtistPageDetails — has topSongs.songs / topAlbums.albums
+  const ts = raw.topSongs as Raw | Raw[] | undefined;
+  const ta = raw.topAlbums as Raw | Raw[] | undefined;
+  const topSongsRaw: Raw[] = Array.isArray(ts)
+    ? ts
+    : (((ts as Raw)?.songs as Raw[]) ?? []);
+  const topAlbumsRaw: Raw[] = Array.isArray(ta)
+    ? ta
+    : (((ta as Raw)?.albums as Raw[]) ?? []);
+  const topSongs = topSongsRaw.map(normalizeSong);
+  const topAlbums = topAlbumsRaw.map(normalizeAlbum);
   return {
     id: str(raw.artistId ?? raw.id),
     name: decodeHtml(str(raw.name)),
@@ -189,8 +201,9 @@ export function normalizeAutocomplete(raw: Raw): SearchAllResults {
 
   const artists = (get(raw, "artists") as Raw) ?? {};
   const artistData = (artists.data as Raw[]) ?? [];
+  // Artists: use numeric id — slug-based lookups don't work for artists.
   out.artists = artistData.map((a) => ({
-    id: slugFromUrl(str(a.url ?? a.perma_url)) || str(a.id),
+    id: str(a.id),
     name: decodeHtml(str(a.title)),
     image: upscaleImage(str(a.image)),
     url: str(a.url),
@@ -199,6 +212,8 @@ export function normalizeAutocomplete(raw: Raw): SearchAllResults {
   const playlists = (get(raw, "playlists") as Raw) ?? {};
   const playlistData = (playlists.data as Raw[]) ?? [];
   out.playlists = playlistData.map((p) => ({
+    // Playlists: prefer slug from perma_url when present; fall back to numeric
+    // listid. /api/playlist tries both.
     id: slugFromUrl(str(p.url ?? p.perma_url)) || str(p.id),
     name: decodeHtml(str(p.title)),
     image: upscaleImage(str(p.image)),
@@ -210,11 +225,17 @@ export function normalizeAutocomplete(raw: Raw): SearchAllResults {
   const top = (get(raw, "topquery") as Raw) ?? {};
   const topData = (top.data as Raw[]) ?? [];
   if (topData[0]) {
+    const t = topData[0];
+    // Type-specific id: artists need numeric, others prefer slug-from-url.
+    const id =
+      t.type === "artist"
+        ? str(t.id)
+        : slugFromUrl(str(t.url ?? t.perma_url)) || str(t.id);
     out.topQuery = {
-      type: str(topData[0].type),
-      id: slugFromUrl(str(topData[0].url ?? topData[0].perma_url)) || str(topData[0].id),
-      name: decodeHtml(str(topData[0].title)),
-      image: upscaleImage(str(topData[0].image)),
+      type: str(t.type),
+      id,
+      name: decodeHtml(str(t.title)),
+      image: upscaleImage(str(t.image)),
     };
   }
   return out;

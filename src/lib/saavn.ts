@@ -86,6 +86,26 @@ export const saavn = {
   artist: (token: string) =>
     call<Record<string, unknown>>({ __call: "webapi.get", token, type: "artist", p: "1", n_song: "50", n_album: "50" }),
 
+  /** Look up an artist by NUMERIC id (e.g. 459320 = Arijit Singh).
+   *  Autocomplete and song.artistMap give us numeric ids — webapi.get doesn't
+   *  work for them, but this endpoint does. */
+  artistById: (artistId: string) =>
+    call<Record<string, unknown>>({
+      __call: "artist.getArtistPageDetails",
+      artistId,
+      n_song: "50",
+      n_album: "50",
+    }),
+
+  /** Look up a playlist by NUMERIC listid. */
+  playlistById: (listid: string) =>
+    call<Record<string, unknown>>({
+      __call: "playlist.getDetails",
+      listid,
+      p: "1",
+      n: "200",
+    }),
+
   song: (pids: string) => call<Record<string, unknown>>({ __call: "song.getDetails", pids }),
 
   /** Look up a song by perma_url slug (e.g. Bzc5ei0BZHg). Different from `song(pids)`
