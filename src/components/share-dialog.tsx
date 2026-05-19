@@ -79,12 +79,14 @@ export function ShareDialog({
     );
   };
 
-  const openSnapchat = () => {
-    // Snapchat's only web share is snapchat.com/share?url= which works on
-    // mobile to compose a Snap. Desktop falls back to a copy + open.
-    void copy("text");
+  const openSnapchat = async () => {
+    // Snapchat has NO web API for composing a snap (Creative Kit is native-
+    // SDK only). Best we can do is copy the link + open Snapchat. The user
+    // pastes it into a snap caption manually. The "Share via phone" button
+    // above is the only way to actually attach a song to a real Snap.
+    await copy("text");
     window.open(
-      `https://www.snapchat.com/share?url=${encodeURIComponent(link)}&title=${encodeURIComponent(message)}`,
+      "https://www.snapchat.com/",
       "_blank",
       "noopener,noreferrer",
     );
@@ -119,40 +121,52 @@ export function ShareDialog({
           </div>
         </div>
 
-        {/* Native share (mobile only — phone share sheet opens Status/Story/Snap options) */}
+        {/* Native share — the ONLY path to Status / Story / Snap. Phone share
+            sheet opens those compose screens directly when those apps are
+            installed. Hidden on desktop where navigator.share is unavailable. */}
         {canNativeShare && (
           <button
             onClick={nativeShare}
-            className="btn-3d w-full flex items-center justify-center gap-2 h-11 rounded-xl bg-linear-to-r from-accent to-accent-2 text-white font-semibold text-sm mb-4"
+            className="btn-3d w-full flex items-center justify-center gap-2 h-11 rounded-xl bg-linear-to-r from-accent to-accent-2 text-white font-semibold text-sm mb-2"
           >
             <Share2 className="h-4 w-4" />
-            Share via phone (Status, Story, Snap…)
+            Share to Status · Story · Snap
           </button>
         )}
+        {canNativeShare && (
+          <p className="text-[11px] text-text-muted text-center mb-4">
+            Pick WhatsApp Status, Instagram Story, or Snapchat from the share sheet.
+          </p>
+        )}
 
-        {/* Platform tiles */}
-        <div className="grid grid-cols-3 gap-2 mb-4">
+        {/* Platform tiles (best-effort web shortcuts — chat / DM only) */}
+        <div className="grid grid-cols-3 gap-2 mb-2">
           <ShareTile
             onClick={openWhatsApp}
             label="WhatsApp"
+            sublabel="chat"
             color="bg-[#25D366]"
             icon={<MessageCircle className="h-5 w-5" />}
           />
           <ShareTile
             onClick={openInstagram}
             label="Instagram"
+            sublabel="copies link"
             color="bg-linear-to-tr from-[#FEDA77] via-[#F58529] via-50% to-[#DD2A7B]"
             icon={<Instagram className="h-5 w-5" />}
-            subtitle="copies + opens"
           />
           <ShareTile
             onClick={openSnapchat}
             label="Snapchat"
+            sublabel="copies link"
             color="bg-[#FFFC00] text-black"
             icon={<SnapchatIcon className="h-5 w-5" />}
-            subtitle="copies + opens"
           />
         </div>
+        <p className="text-[10px] text-text-dim text-center mb-4 leading-relaxed">
+          Web can&apos;t post directly to Stories/Snaps. WhatsApp opens a chat;
+          Instagram/Snapchat copy the link — paste it in the app.
+        </p>
 
         {/* Copy buttons */}
         <div className="flex gap-2">
@@ -182,9 +196,8 @@ export function ShareDialog({
 
         {!canNativeShare && (
           <p className="text-[11px] text-text-dim mt-4 leading-relaxed">
-            Posting directly to WhatsApp Status, Instagram Story, or as a Snap
-            isn&apos;t allowed from web apps. On a phone, the &ldquo;Share via
-            phone&rdquo; button shows those options.
+            <strong className="text-text-muted">Tip:</strong> open this on your
+            phone for the full share sheet with Status / Story / Snap options.
           </p>
         )}
       </DialogContent>
@@ -195,15 +208,15 @@ export function ShareDialog({
 function ShareTile({
   onClick,
   label,
+  sublabel,
   color,
   icon,
-  subtitle,
 }: {
   onClick: () => void;
   label: string;
+  sublabel?: string;
   color: string;
   icon: React.ReactNode;
-  subtitle?: string;
 }) {
   return (
     <button
@@ -221,7 +234,7 @@ function ShareTile({
       <span className="text-[11px] font-medium text-text-muted group-hover:text-white">
         {label}
       </span>
-      {subtitle && <span className="text-[9px] text-text-dim">{subtitle}</span>}
+      {sublabel && <span className="text-[9px] text-text-dim">{sublabel}</span>}
     </button>
   );
 }
