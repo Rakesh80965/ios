@@ -35,7 +35,13 @@ export function Sidebar() {
           <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-[var(--color-accent)] to-[var(--color-accent-2)] grid place-items-center accent-glow">
             <Music2 className="h-4 w-4 text-white" />
           </div>
-          <span className="font-semibold tracking-tight text-lg">Sonik</span>
+          <span
+            className="font-extrabold tracking-tight text-lg leading-none"
+            style={{ fontFamily: "var(--font-devanagari), var(--font-geist-sans)" }}
+            lang="hi"
+          >
+            सारा सॉन्ग्स
+          </span>
         </Link>
         <nav className="flex flex-col gap-0.5 mt-1">
           {NAV.map((item) => {

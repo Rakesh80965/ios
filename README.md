@@ -1,4 +1,4 @@
-# Sonik — a personal music player
+# सारा सॉन्ग्स · Sara Songs — a personal music player
 
 A premium-feeling music player built on JioSaavn's unofficial API, with optional
 YouTube fallback. Spotify-style layout: sidebar nav (desktop) / bottom tab bar

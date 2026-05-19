@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Noto_Sans_Devanagari } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "@/components/shell/sidebar";
 import { BottomNav } from "@/components/shell/bottom-nav";
@@ -11,10 +11,16 @@ import { Providers } from "@/components/providers";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+const devanagari = Noto_Sans_Devanagari({
+  variable: "--font-devanagari",
+  subsets: ["devanagari"],
+  weight: ["500", "700", "800"],
+});
 
 export const metadata: Metadata = {
-  title: "Sonik — Your Music",
-  description: "A premium music player powered by JioSaavn.",
+  title: "सारा सॉन्ग्स — Sara Songs",
+  description:
+    "सारा सॉन्ग्स — हिंदी, इंग्लिश, पंजाबी और बहुत कुछ। A premium music player powered by JioSaavn.",
 };
 
 export const viewport: Viewport = {
@@ -26,7 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${devanagari.variable} h-full antialiased`}
     >
       <body className="min-h-full overflow-hidden">
         <Providers>
