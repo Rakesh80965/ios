@@ -1,8 +1,9 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { MoreHorizontal, Pause, Play } from "lucide-react";
+import { MoreHorizontal, Pause, Play, Share2 } from "lucide-react";
 import { LikeButton } from "@/components/like-button";
+import { ShareDialog } from "@/components/share-dialog";
 import { selectCurrent, usePlayer } from "@/store/player";
 import { useLibrary } from "@/store/library";
 import type { Song } from "@/lib/types";
@@ -55,6 +56,7 @@ export function SongRow({
 
   const isCurrent = current?.id === song.id;
   const [hydrating, setHydrating] = React.useState(false);
+  const [shareOpen, setShareOpen] = React.useState(false);
 
   // Some sources (autocomplete) return songs without `encrypted_media_url`.
   // Hydrate JUST the clicked song. Auto-advance will hydrate later songs lazily.
@@ -183,6 +185,10 @@ export function SongRow({
           <DropdownMenuItem onClick={() => toggleLike(song)}>
             {liked ? "Remove from Liked" : "Save to Liked"}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setShareOpen(true)}>
+            <Share2 className="h-4 w-4" />
+            Share
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>Add to playlist</DropdownMenuSubTrigger>
@@ -216,6 +222,8 @@ export function SongRow({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <ShareDialog song={song} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
   );
 }

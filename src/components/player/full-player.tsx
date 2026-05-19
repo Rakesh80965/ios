@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { selectCurrent, usePlayer } from "@/store/player";
 import { LikeButton } from "@/components/like-button";
+import { ShareButton } from "@/components/share-dialog";
 import { Slider } from "@/components/ui/slider";
 import { Dialog, DialogContent, DialogPortal, DialogOverlay } from "@radix-ui/react-dialog";
 import { cn, formatTime } from "@/lib/utils";
@@ -194,7 +195,10 @@ export function FullPlayer() {
                   </div>
 
                   <div className="flex items-center justify-between w-full">
-                    <LikeButton song={current} size="lg" />
+                    <div className="flex items-center gap-1">
+                      <LikeButton song={current} size="lg" />
+                      <ShareButton song={current} size="lg" />
+                    </div>
                     <div className="flex items-center gap-2 w-44">
                       <button
                         onClick={toggleMute}
