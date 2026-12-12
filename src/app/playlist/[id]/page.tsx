@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { headers } from "next/headers";
+import { selfOrigin } from "@/lib/self-origin";
 import { notFound } from "next/navigation";
 import type { Playlist } from "@/lib/types";
 import { PlaylistHeader } from "@/components/detail/playlist-header";
@@ -8,11 +8,8 @@ import { TrackList } from "@/components/detail/track-list";
 export const revalidate = 600;
 
 async function getPlaylist(id: string): Promise<Playlist | null> {
-  const h = await headers();
-  const host = h.get("host") ?? "localhost:3000";
-  const protocol = host.includes("localhost") ? "http" : "https";
   try {
-    const res = await fetch(`${protocol}://${host}/api/playlist?id=${encodeURIComponent(id)}`, {
+    const res = await fetch(`${await selfOrigin()}/api/playlist?id=${encodeURIComponent(id)}`, {
       next: { revalidate: 600 },
     });
     if (!res.ok) return null;
@@ -34,7 +31,7 @@ export default async function PlaylistPage({
   return (
     <div className="animate-fade-in">
       <PlaylistHeader playlist={playlist} />
-      <div className="mt-8">
+      <div className="mt-4">
         <TrackList songs={playlist.songs ?? []} />
       </div>
       {playlist.url && (

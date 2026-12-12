@@ -1,7 +1,7 @@
 "use client";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { Song } from "@/lib/types";
+import type { Song, SongSource } from "@/lib/types";
 
 export interface LocalPlaylist {
   id: string;
@@ -17,12 +17,49 @@ export interface UserProfile {
   createdAt: number;
 }
 
+/** Just enough of a song to seed recommendations and draw a tile. */
+export interface SongLite {
+  id: string;
+  name: string;
+  primaryArtists: string;
+  duration: number;
+  image: string;
+  language?: string;
+  source?: SongSource;
+  youtubeId?: string;
+}
+
+/**
+ * How the listener has actually behaved with one song. This — not a raw play
+ * counter — is what the recommender learns from: finishing a song is a vote
+ * for it, bailing in the first quarter is a vote against.
+ */
+export interface SongStat {
+  /** Times playback started. */
+  plays: number;
+  /** Times it was heard (nearly) to the end. */
+  completes: number;
+  /** Times it was abandoned in the first quarter. */
+  skips: number;
+  /** Total seconds actually listened. */
+  listenSec: number;
+  /** Timestamp of the last listen. */
+  last: number;
+  song: SongLite;
+}
+
+export type ListenOutcome = "finished" | "switched" | "interrupted";
+
 interface LibraryState {
   liked: Record<string, Song>;
   likedOrder: string[];
   recent: Song[];
   searchedSongs: Song[];
-  playCounts: Record<string, number>; // song.id → number of times played
+  stats: Record<string, SongStat>;
+  /** Songs the listener explicitly said "not for me" to (kept so they can be listed and undone). */
+  disliked: Record<string, SongLite>;
+  /** Content languages for Home's charts, e.g. ["hindi", "english"]. */
+  languages: string[];
   playlists: LocalPlaylist[];
   profile: UserProfile | null;
 
@@ -33,8 +70,19 @@ interface LibraryState {
   pushSearchedSong: (song: Song) => void;
   removeSearchedSong: (id: string) => void;
   clearSearchedSongs: () => void;
-  /** Returns the user's most-listened-to songs in descending play count order. */
-  topPlayed: (limit?: number) => Song[];
+
+  /**
+   * Record one listening session of a song. Called by the audio engine.
+   *   finished    — played through to the end
+   *   switched    — the listener moved on to another song
+   *   interrupted — the tab was closed / reloaded mid-song (never a skip)
+   */
+  recordListen: (song: Song, listenedSec: number, outcome: ListenOutcome) => void;
+  dislike: (song: Song) => void;
+  undoDislike: (id: string) => void;
+  /** Forget everything the recommender has learned. Likes and playlists stay. */
+  resetTaste: () => void;
+  setLanguages: (langs: string[]) => void;
 
   createPlaylist: (name: string) => LocalPlaylist;
   deletePlaylist: (id: string) => void;
@@ -47,8 +95,30 @@ interface LibraryState {
   updateProfile: (patch: Partial<Omit<UserProfile, "createdAt">>) => void;
 }
 
-const RECENT_MAX = 60;
+const RECENT_MAX = 80;
 const SEARCHED_SONGS_MAX = 30;
+const STATS_MAX = 400;
+
+export function toLite(song: Song): SongLite {
+  return {
+    id: song.id,
+    name: song.name,
+    primaryArtists: song.primaryArtists,
+    duration: song.duration,
+    image: song.image,
+    language: song.language || undefined,
+    source: song.source,
+    youtubeId: song.youtubeId,
+  };
+}
+
+/** Keep the stats table bounded: drop the songs heard longest ago. */
+function prune(stats: Record<string, SongStat>): Record<string, SongStat> {
+  const entries = Object.entries(stats);
+  if (entries.length <= STATS_MAX) return stats;
+  entries.sort((a, b) => b[1].last - a[1].last);
+  return Object.fromEntries(entries.slice(0, STATS_MAX));
+}
 
 export const useLibrary = create<LibraryState>()(
   persist(
@@ -57,46 +127,36 @@ export const useLibrary = create<LibraryState>()(
       likedOrder: [],
       recent: [],
       searchedSongs: [],
-      playCounts: {},
+      stats: {},
+      disliked: {},
+      languages: ["hindi", "english"],
       playlists: [],
       profile: null,
 
       toggleLike: (song) => {
-        const { liked, likedOrder } = get();
+        const { liked, likedOrder, disliked } = get();
         if (liked[song.id]) {
           const { [song.id]: _omit, ...rest } = liked;
           void _omit;
           set({ liked: rest, likedOrder: likedOrder.filter((i) => i !== song.id) });
         } else {
+          // Liking something overrides an earlier "not for me".
+          const { [song.id]: _d, ...stillDisliked } = disliked;
+          void _d;
           set({
             liked: { ...liked, [song.id]: song },
             likedOrder: [song.id, ...likedOrder],
+            disliked: stillDisliked,
           });
         }
       },
       isLiked: (id) => !!get().liked[id],
 
       pushRecent: (song) => {
-        const { recent, playCounts } = get();
-        const filtered = recent.filter((s) => s.id !== song.id);
-        set({
-          recent: [song, ...filtered].slice(0, RECENT_MAX),
-          playCounts: { ...playCounts, [song.id]: (playCounts[song.id] ?? 0) + 1 },
-        });
+        const filtered = get().recent.filter((s) => s.id !== song.id);
+        set({ recent: [song, ...filtered].slice(0, RECENT_MAX) });
       },
-      clearRecent: () => set({ recent: [], playCounts: {} }),
-
-      topPlayed: (limit = 20) => {
-        const { recent, liked, playCounts } = get();
-        // Build a quick lookup of all songs we know about (recent + liked).
-        const byId: Record<string, Song> = { ...liked };
-        for (const s of recent) if (!byId[s.id]) byId[s.id] = s;
-        return Object.entries(playCounts)
-          .filter(([id]) => byId[id])
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, limit)
-          .map(([id]) => byId[id]);
-      },
+      clearRecent: () => set({ recent: [] }),
 
       pushSearchedSong: (song) => {
         const filtered = get().searchedSongs.filter((s) => s.id !== song.id);
@@ -105,6 +165,46 @@ export const useLibrary = create<LibraryState>()(
       removeSearchedSong: (id) =>
         set({ searchedSongs: get().searchedSongs.filter((s) => s.id !== id) }),
       clearSearchedSongs: () => set({ searchedSongs: [] }),
+
+      recordListen: (song, listenedSec, outcome) => {
+        // Under two seconds is a mis-tap or a track that never loaded.
+        if (!song?.id || listenedSec < 2) return;
+        const duration = song.duration || 0;
+        const fraction = duration > 0 ? listenedSec / duration : 0;
+        const completed = outcome === "finished" || fraction >= 0.8;
+        const skipped =
+          outcome === "switched" && !completed && duration > 0 && fraction < 0.25;
+
+        const { stats } = get();
+        const prev = stats[song.id];
+        const next: SongStat = {
+          plays: (prev?.plays ?? 0) + 1,
+          completes: (prev?.completes ?? 0) + (completed ? 1 : 0),
+          skips: (prev?.skips ?? 0) + (skipped ? 1 : 0),
+          listenSec: Math.round((prev?.listenSec ?? 0) + listenedSec),
+          last: Date.now(),
+          song: toLite(song),
+        };
+        set({ stats: prune({ ...stats, [song.id]: next }) });
+      },
+
+      dislike: (song) => {
+        const { disliked, liked, likedOrder } = get();
+        const { [song.id]: _omit, ...restLiked } = liked;
+        void _omit;
+        set({
+          disliked: { ...disliked, [song.id]: toLite(song) },
+          liked: restLiked,
+          likedOrder: likedOrder.filter((i) => i !== song.id),
+        });
+      },
+      undoDislike: (id) => {
+        const { [id]: _omit, ...rest } = get().disliked;
+        void _omit;
+        set({ disliked: rest });
+      },
+      resetTaste: () => set({ stats: {}, disliked: {} }),
+      setLanguages: (langs) => set({ languages: langs.length ? langs.slice(0, 4) : ["hindi"] }),
 
       createPlaylist: (name) => {
         const p: LocalPlaylist = {
@@ -157,7 +257,48 @@ export const useLibrary = create<LibraryState>()(
     }),
     {
       name: "library-state",
+      version: 2,
       storage: createJSONStorage(() => localStorage),
+      // Rehydrated from <Providers> after mount, so the first client render
+      // matches the server render (see components/providers.tsx).
+      skipHydration: true,
+      /**
+       * v1 → v2: the old `playCounts` (song id → number of starts) becomes
+       * `stats`. We can't know how those plays ended, so each is credited as a
+       * completed listen — the listener did choose to play it that many times.
+       */
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as Record<string, unknown>;
+        if (version < 2) {
+          const counts = (state.playCounts ?? {}) as Record<string, number>;
+          const liked = (state.liked ?? {}) as Record<string, Song>;
+          const recent = (state.recent ?? []) as Song[];
+          const known: Record<string, Song> = { ...liked };
+          for (const s of recent) if (s?.id && !known[s.id]) known[s.id] = s;
+
+          const stats: Record<string, SongStat> = {};
+          const now = Date.now();
+          for (const [id, n] of Object.entries(counts)) {
+            const song = known[id];
+            if (!song || !n) continue;
+            const recency = recent.findIndex((s) => s.id === id);
+            stats[id] = {
+              plays: n,
+              completes: n,
+              skips: 0,
+              listenSec: Math.round(n * (song.duration || 180)),
+              // Preserve the order of the recent list as approximate recency.
+              last: now - (recency >= 0 ? recency : recent.length) * 60 * 60 * 1000,
+              song: toLite(song),
+            };
+          }
+          delete state.playCounts;
+          state.stats = stats;
+          state.disliked = {};
+          state.languages = ["hindi", "english"];
+        }
+        return state as unknown as LibraryState;
+      },
     },
   ),
 );

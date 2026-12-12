@@ -1,15 +1,9 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import path from "node:path";
+import { YT_DLP } from "@/lib/ytdlp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-// Project-local yt-dlp binary. Lives in <root>/bin/ and is gitignored.
-const YT_DLP =
-  process.platform === "win32"
-    ? path.join(process.cwd(), "bin", "yt-dlp.exe")
-    : path.join(process.cwd(), "bin", "yt-dlp");
 
 // In-memory cache. yt-dlp signatures are valid ~6 hours; we re-extract well
 // before that to be safe and to avoid stale URLs across server restarts is fine.

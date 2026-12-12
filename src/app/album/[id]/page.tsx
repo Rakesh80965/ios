@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { headers } from "next/headers";
+import { selfOrigin } from "@/lib/self-origin";
 import { notFound, redirect } from "next/navigation";
 import type { Album, Song } from "@/lib/types";
 import { AlbumHeader } from "@/components/detail/album-header";
@@ -8,11 +8,8 @@ import { TrackList } from "@/components/detail/track-list";
 export const revalidate = 600;
 
 async function apiGet<T>(path: string): Promise<T | null> {
-  const h = await headers();
-  const host = h.get("host") ?? "localhost:3000";
-  const protocol = host.includes("localhost") ? "http" : "https";
   try {
-    const res = await fetch(`${protocol}://${host}${path}`, { next: { revalidate: 600 } });
+    const res = await fetch(`${await selfOrigin()}${path}`, { next: { revalidate: 600 } });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -41,7 +38,7 @@ export default async function AlbumPage({
   return (
     <div className="animate-fade-in">
       <AlbumHeader album={album} />
-      <div className="mt-8">
+      <div className="mt-4">
         <TrackList songs={album.songs ?? []} />
       </div>
       {album.songs && album.songs.length > 0 && (

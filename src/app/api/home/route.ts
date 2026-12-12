@@ -1,79 +1,112 @@
 import { NextResponse } from "next/server";
 import { saavn } from "@/lib/saavn";
 import { normalizeAlbum, normalizePlaylist, normalizeSong } from "@/lib/normalize";
+import type { Album, HomeData, Playlist, Song } from "@/lib/types";
+import { songKey } from "@/lib/text";
 
 export const runtime = "nodejs";
-export const revalidate = 1800;
+export const dynamic = "force-dynamic";
 
-export async function GET() {
+type Raw = Record<string, unknown>;
+
+const KNOWN_LANGS = new Set([
+  "hindi", "english", "punjabi", "telugu", "tamil", "kannada", "malayalam",
+  "marathi", "gujarati", "bengali", "bhojpuri", "haryanvi", "rajasthani",
+  "odia", "assamese", "urdu",
+]);
+
+/** Take from each list in turn so no one language owns the top of the rail. */
+function interleave<T>(lists: T[][]): T[] {
+  const out: T[] = [];
+  const longest = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < longest; i++) {
+    for (const list of lists) if (i < list.length) out.push(list[i]);
+  }
+  return out;
+}
+
+function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const k = key(item);
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+/**
+ * GET /api/home?langs=hindi,english
+ * Charts-driven half of the Home page (the personalised half comes from
+ * /api/recommend/home). Trending is fetched per language and interleaved.
+ */
+export async function GET(req: Request) {
+  const requested = (new URL(req.url).searchParams.get("langs") ?? "")
+    .split(",")
+    .map((l) => l.trim().toLowerCase())
+    .filter((l) => KNOWN_LANGS.has(l))
+    .slice(0, 4);
+  const langs = requested.length ? requested : ["hindi", "english"];
+
   try {
-    const [trendingSongsRaw, trendingAlbumsRaw, topAlbumsRaw, chartsRaw, launchRaw] = await Promise.all([
-      saavn.trending("song").catch(() => ({})),
-      saavn.trending("album").catch(() => ({})),
-      saavn.topAlbums().catch(() => ({})),
-      saavn.topCharts().catch(() => ({})),
-      saavn.launch().catch(() => ({})),
+    const [songLists, albumLists, chartsRaw, launch] = await Promise.all([
+      Promise.all(langs.map((l) => saavn.trending("song", l))),
+      Promise.all(langs.map((l) => saavn.trending("album", l))),
+      saavn.topCharts(langs),
+      saavn.launch(langs),
     ]);
 
-    const trendSongList = (((trendingSongsRaw as Record<string, unknown>)?.data as Record<string, unknown>[]) ??
-      ((trendingSongsRaw as Record<string, unknown>) as unknown as Record<string, unknown>[])) || [];
-    const trendAlbumList = (((trendingAlbumsRaw as Record<string, unknown>)?.data as Record<string, unknown>[]) ??
-      ((trendingAlbumsRaw as Record<string, unknown>) as unknown as Record<string, unknown>[])) || [];
-
-    const trendingSongs = (Array.isArray(trendSongList) ? trendSongList : []).slice(0, 12).map(normalizeSong);
-    const trendingAlbums = (Array.isArray(trendAlbumList) ? trendAlbumList : []).slice(0, 12).map(normalizeAlbum);
-
-    // top albums comes back as array sometimes, or {data:[...]}
-    const topAlbumsArr = Array.isArray(topAlbumsRaw)
-      ? topAlbumsRaw
-      : (topAlbumsRaw as Record<string, unknown>)?.data ?? [];
-    const newAlbums = (Array.isArray(topAlbumsArr) ? topAlbumsArr : []).slice(0, 14).map((a) =>
-      normalizeAlbum(a as Record<string, unknown>),
-    );
-
-    const chartsArr = Array.isArray(chartsRaw)
-      ? chartsRaw
-      : (chartsRaw as Record<string, unknown>)?.data ?? [];
-    const charts = (Array.isArray(chartsArr) ? chartsArr : []).slice(0, 12).map((p) =>
-      normalizePlaylist(p as Record<string, unknown>),
-    );
-
-    // launch.modules.new_albums / top_playlists etc
-    const launch = launchRaw as Record<string, unknown>;
-    let playlists: ReturnType<typeof normalizePlaylist>[] = [];
-    const modules = launch?.modules as Record<string, unknown> | undefined;
-    const ml = launch?.new_albums ?? launch?.top_playlists;
-    const moduleList = (ml as Record<string, unknown>[] | undefined) ?? [];
-    if (Array.isArray(moduleList) && moduleList.length && modules) {
-      // fallback: just pick top_playlists module
-      playlists = moduleList
-        .filter((m) => (m.type as string) === "playlist")
-        .slice(0, 12)
-        .map((m) => normalizePlaylist(m));
-    }
-    // try direct top_playlists field
-    const tp = (launch?.top_playlists as Record<string, unknown>[]) ?? [];
-    if (Array.isArray(tp) && tp.length && !playlists.length) {
-      playlists = tp.slice(0, 12).map((p) => normalizePlaylist(p));
-    }
-
-    // Filter out malformed entries AND single-song "releases" that are not actual albums.
-    // JioSaavn's "new albums" feed mixes /album/<slug> and /song/<slug> entries — only
-    // the former work with webapi.get?type=album.
-    const validAlbum = (a: { id: string; name: string; url?: string }) =>
-      !!a.id && !!a.name && (!a.url || a.url.includes("/album/"));
-    const validSong = (s: { id: string; name: string }) => !!s.id && !!s.name;
-    const validPlaylist = (p: { id: string; name: string; url?: string }) =>
+    // JioSaavn's feeds mix /album/<slug> and /song/<slug> entries under the
+    // same type label; only real albums / playlists can be opened.
+    const isAlbum = (a: Album) => !!a.id && !!a.name && (!a.url || a.url.includes("/album/"));
+    const isPlaylist = (p: Playlist) =>
       !!p.id && !!p.name && (!p.url || p.url.includes("/featured/") || p.url.includes("/playlist/"));
+    const isSong = (s: Song) => !!s.id && !!s.name && s.downloadUrls.length > 0;
+    const ofType = (list: unknown, type: string): Raw[] =>
+      (Array.isArray(list) ? (list as Raw[]) : []).filter((x) => x?.type === type);
 
-    return NextResponse.json({
-      trending: {
-        songs: trendingSongs.filter(validSong),
-        albums: trendingAlbums.filter(validAlbum),
-      },
-      newAlbums: newAlbums.filter(validAlbum),
-      charts: charts.filter(validPlaylist),
-      playlists: playlists.filter(validPlaylist),
+    const trendingSongs = uniqueBy(
+      interleave(songLists.map((l) => ofType(l, "song").map(normalizeSong).filter(isSong))),
+      (s) => songKey(s.name),
+    ).slice(0, 30);
+
+    const trendingAlbums = uniqueBy(
+      interleave(albumLists.map((l) => ofType(l, "album").map(normalizeAlbum).filter(isAlbum))),
+      (a) => a.id,
+    ).slice(0, 18);
+
+    const charts = uniqueBy(
+      ofType(chartsRaw, "playlist").map(normalizePlaylist).filter(isPlaylist),
+      (p) => p.id,
+    ).slice(0, 14);
+
+    const playlists = uniqueBy(
+      ofType(launch?.top_playlists, "playlist").map(normalizePlaylist).filter(isPlaylist),
+      (p) => p.id,
+    ).slice(0, 14);
+
+    const newAlbums = uniqueBy(
+      ofType(launch?.new_albums, "album").map(normalizeAlbum).filter(isAlbum),
+      (a) => a.id,
+    ).slice(0, 18);
+
+    // Summary entries: no media URL yet — the player hydrates them on play.
+    const newSongs = uniqueBy(
+      ofType(launch?.new_albums, "song")
+        .map(normalizeSong)
+        .filter((s) => !!s.id && !!s.name),
+      (s) => songKey(s.name),
+    ).slice(0, 18);
+
+    const data: HomeData = {
+      trending: { songs: trendingSongs, albums: trendingAlbums },
+      newAlbums,
+      newSongs,
+      charts,
+      playlists,
+    };
+    return NextResponse.json(data, {
+      headers: { "Cache-Control": "private, max-age=300" },
     });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });

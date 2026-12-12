@@ -10,7 +10,14 @@ export interface DownloadUrl {
   url: string;
 }
 
-export type SongSource = "jiosaavn" | "youtube";
+/**
+ * Where a song was scraped from.
+ *  - "jiosaavn": JioSaavn's internal API. Plays straight off their CDN.
+ *  - "ytmusic":  YouTube Music's InnerTube API (proper song metadata). Audio is
+ *                resolved through the local yt-dlp binary.
+ *  - "youtube":  Plain YouTube video search. Same audio path as ytmusic.
+ */
+export type SongSource = "jiosaavn" | "youtube" | "ytmusic";
 
 export interface Song {
   id: string;
@@ -27,10 +34,13 @@ export interface Song {
   hasLyrics?: boolean;
   downloadUrls: DownloadUrl[];
   url?: string;
-  /** Where this song was scraped from. Defaults to "jiosaavn" if absent. */
+  /** Defaults to "jiosaavn" if absent. */
   source?: SongSource;
-  /** For YouTube tracks: the videoId is the audio resolver key. */
+  /** YouTube / YouTube Music video id. Present on yt tracks, and on JioSaavn
+   *  tracks that the recommender matched to a YouTube Music recording. */
   youtubeId?: string;
+  /** Set by the recommender: a short human explanation of why this was picked. */
+  reason?: string;
 }
 
 export interface Album {
@@ -84,9 +94,12 @@ export interface HomeData {
   playlists: Playlist[];
   charts: Playlist[];
   newAlbums: Album[];
+  /** New singles. JioSaavn's "new releases" feed is mostly songs, not albums. */
+  newSongs: Song[];
 }
 
 export interface LyricLine {
+  /** Seconds from the start of the track. Only meaningful when hasSync. */
   time: number;
   text: string;
 }
@@ -96,4 +109,55 @@ export interface Lyrics {
   lines: LyricLine[];
   plain?: string;
   copyright?: string;
+  /** Which provider the lyrics came from. */
+  provider?: "lrclib" | "jiosaavn" | "ytmusic";
+}
+
+/* ───────────────────────── Recommendations ───────────────────────── */
+
+/** A song the listener has engaged with, used to seed recommendations. */
+export interface SeedInput {
+  id: string;
+  source?: SongSource;
+  name: string;
+  primaryArtists: string;
+  duration: number;
+  youtubeId?: string;
+  language?: string;
+  /** Relative importance, 0–1. The engine normalizes these. */
+  weight: number;
+}
+
+/** Compact, privacy-light summary of taste computed in the browser. */
+export interface TasteProfile {
+  /** Lower-cased artist name → affinity in [-1, 1]. */
+  artists: Record<string, number>;
+  /** Language → share of positive listening in [0, 1]. */
+  languages: Record<string, number>;
+}
+
+export type RecMode = "radio" | "mix" | "discover";
+
+export interface RecRequest {
+  seeds: SeedInput[];
+  profile?: TasteProfile;
+  /** Song ids to never return (queue, recently played, disliked). */
+  excludeIds?: string[];
+  /** Recording fingerprints (see `songKey`) to never return. */
+  excludeKeys?: string[];
+  limit?: number;
+  mode?: RecMode;
+}
+
+export interface RecSection {
+  id: string;
+  title: string;
+  subtitle?: string;
+  kind: "mix" | "because" | "discover" | "trending";
+  songs: Song[];
+}
+
+export interface RecHomeResponse {
+  sections: RecSection[];
+  tookMs: number;
 }

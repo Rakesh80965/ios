@@ -1,36 +1,34 @@
 "use client";
 import Link from "next/link";
-import { Play } from "lucide-react";
 import type { Playlist } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Cover } from "@/components/ui/cover";
+import { PlayCollectionButton } from "@/components/cards/play-collection";
 
 export function PlaylistCard({ playlist, className }: { playlist: Playlist; className?: string }) {
   return (
     <Link
       href={`/playlist/${playlist.id}`}
-      className={cn(
-        "group surface-card p-3 hover-lift block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/60",
-        className,
-      )}
+      className={cn("group block rounded-2xl p-2.5 transition-colors hover:bg-white/[0.06]", className)}
     >
-      <div className="relative aspect-square rounded-md overflow-hidden mb-3 bg-white/4">
-        {playlist.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={playlist.image}
-            alt={playlist.name}
-            loading="lazy"
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.06]"
-          />
-        ) : null}
-        <div className="absolute right-3 bottom-3 h-11 w-11 rounded-full bg-[var(--color-accent)] text-white grid place-items-center opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all shadow-lg accent-glow">
-          <Play className="h-5 w-5 fill-white" />
-        </div>
+      <div className="relative">
+        <Cover
+          src={playlist.image}
+          alt={playlist.name}
+          className="aspect-square w-full shadow-[0_14px_30px_-14px_rgba(0,0,0,0.8)]"
+          rounded="rounded-xl"
+          imgClassName="transition-transform duration-700 ease-out group-hover:scale-[1.05]"
+        />
+        <PlayCollectionButton
+          kind="playlist"
+          id={playlist.id}
+          className="absolute right-2 bottom-2 opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300"
+        />
       </div>
-      <div className="px-1">
-        <div className="text-sm font-semibold line-clamp-1">{playlist.name}</div>
-        <div className="text-xs text-[var(--color-text-muted)] line-clamp-2 mt-0.5">
-          {playlist.subtitle || `${playlist.songCount ?? ""} songs`}
+      <div className="mt-2.5 px-0.5">
+        <div className="text-[14px] font-semibold truncate">{playlist.name}</div>
+        <div className="text-[12.5px] text-text-muted line-clamp-2 mt-0.5">
+          {playlist.subtitle || (playlist.songCount ? `${playlist.songCount} songs` : "Playlist")}
         </div>
       </div>
     </Link>

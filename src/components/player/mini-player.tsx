@@ -1,216 +1,175 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import {
-  Maximize2,
-  Pause,
-  Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  Volume2,
-  VolumeX,
-  ListMusic,
-  Mic2,
-} from "lucide-react";
+import { ChevronUp, ListMusic, Maximize2, Mic2, Pause, Play } from "lucide-react";
 import { selectCurrent, usePlayer } from "@/store/player";
 import { LikeButton } from "@/components/like-button";
-import { Slider } from "@/components/ui/slider";
-import { cn, formatTime } from "@/lib/utils";
+import { Cover } from "@/components/ui/cover";
+import { SeekBar, TransportControls, VolumeControl } from "@/components/player/controls";
+import { cn } from "@/lib/utils";
 
 export function MiniPlayer() {
   const current = usePlayer(selectCurrent);
-  const isPlaying = usePlayer((s) => s.isPlaying);
-  const isLoading = usePlayer((s) => s.isLoading);
-  const togglePlay = usePlayer((s) => s.togglePlay);
-  const next = usePlayer((s) => s.next);
-  const prev = usePlayer((s) => s.prev);
-  const currentTime = usePlayer((s) => s.currentTime);
-  const duration = usePlayer((s) => s.duration);
-  const seek = usePlayer((s) => s.seek);
-  const volume = usePlayer((s) => s.volume);
-  const muted = usePlayer((s) => s.muted);
-  const setVolume = usePlayer((s) => s.setVolume);
-  const toggleMute = usePlayer((s) => s.toggleMute);
-  const shuffle = usePlayer((s) => s.shuffle);
-  const repeat = usePlayer((s) => s.repeat);
-  const toggleShuffle = usePlayer((s) => s.toggleShuffle);
-  const cycleRepeat = usePlayer((s) => s.cycleRepeat);
-  const setFullPlayerOpen = usePlayer((s) => s.setFullPlayerOpen);
-  const setQueueOpen = usePlayer((s) => s.setQueueOpen);
-  const setLyricsOpen = usePlayer((s) => s.setLyricsOpen);
-  const queueOpen = usePlayer((s) => s.queueOpen);
-  const lyricsOpen = usePlayer((s) => s.lyricsOpen);
-  const fullPlayerOpen = usePlayer((s) => s.fullPlayerOpen);
-
-
   if (!current) {
     return (
-      <div className="mx-3 mb-3 surface-card px-4 py-3 text-sm text-[var(--color-text-muted)] flex items-center justify-between">
+      <div className="hidden lg:flex mx-2 my-2 h-[72px] items-center justify-center gap-6 rounded-2xl panel text-[12.5px] text-text-dim">
         <span>Pick a song to start playing</span>
+        <span className="hidden xl:flex items-center gap-4">
+          <Hint k="Space" label="play / pause" />
+          <Hint k="Shift →" label="next" />
+          <Hint k="/" label="search" />
+          <Hint k="L" label="like" />
+        </span>
       </div>
     );
   }
+  return (
+    <>
+      <DesktopBar />
+      <MobileBar />
+    </>
+  );
+}
+
+function Hint({ k, label }: { k: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <kbd className="px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-[11px] text-text-muted">{k}</kbd>
+      {label}
+    </span>
+  );
+}
+
+function PanelButton({ kind }: { kind: "lyrics" | "queue" }) {
+  const fullPlayerOpen = usePlayer((s) => s.fullPlayerOpen);
+  const open = usePlayer((s) => (kind === "lyrics" ? s.lyricsOpen : s.queueOpen));
+  const onClick = () => {
+    const p = usePlayer.getState();
+    if (!fullPlayerOpen) p.setFullPlayerOpen(true);
+    p.setLyricsOpen(kind === "lyrics" ? !(fullPlayerOpen && open) : false);
+    p.setQueueOpen(kind === "queue" ? !(fullPlayerOpen && open) : false);
+  };
+  const Icon = kind === "lyrics" ? Mic2 : ListMusic;
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "h-8 w-8 grid place-items-center rounded-full transition-colors",
+        open && fullPlayerOpen ? "text-accent" : "text-text-muted hover:text-white",
+      )}
+      aria-label={kind === "lyrics" ? "Lyrics" : "Queue"}
+      title={kind === "lyrics" ? "Lyrics" : "Queue"}
+    >
+      <Icon className="h-[18px] w-[18px]" />
+    </button>
+  );
+}
+
+/** Desktop: three-column bar under the main panel. */
+function DesktopBar() {
+  const current = usePlayer(selectCurrent)!;
+  const setFullPlayerOpen = usePlayer((s) => s.setFullPlayerOpen);
 
   return (
-    <div className="mx-3 mb-3 surface-card px-3 py-2.5 grid grid-cols-3 items-center gap-3 backdrop-blur">
-      {/* Now playing meta */}
-      <div className="flex items-center gap-3 min-w-0">
+    <div className="hidden lg:grid relative mx-2 my-2 h-[76px] grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)] items-center gap-4 rounded-2xl panel px-3 overflow-hidden">
+      {/* Ambient wash from the cover, bleeding in from the left. */}
+      <div className="pointer-events-none absolute inset-y-0 left-0 w-[45%] bg-[radial-gradient(80%_140%_at_0%_50%,color-mix(in_srgb,var(--ambient)_28%,transparent),transparent_70%)]" />
+
+      <div className="relative flex items-center gap-3 min-w-0">
         <button
           onClick={() => setFullPlayerOpen(true)}
-          className="relative h-14 w-14 rounded-md overflow-hidden bg-white/4 shrink-0 group"
+          className="group relative shrink-0"
           aria-label="Open full player"
         >
-          {current.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={current.image} alt="" className="w-full h-full object-cover" />
-          ) : null}
-          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 grid place-items-center transition-opacity">
-            <Maximize2 className="h-4 w-4 text-white" />
-          </div>
+          <Cover src={current.image} className="h-14 w-14 shadow-lg" rounded="rounded-lg" />
+          <span className="absolute inset-0 grid place-items-center rounded-lg bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
+            <ChevronUp className="h-5 w-5" />
+          </span>
         </button>
         <div className="min-w-0">
-          <div className="text-sm font-semibold line-clamp-1">{current.name}</div>
-          <div className="text-xs text-[var(--color-text-muted)] line-clamp-1">
-            {current.primaryArtists}
+          <button
+            onClick={() => setFullPlayerOpen(true)}
+            className="block text-[14px] font-semibold truncate max-w-full hover:underline text-left"
+          >
+            {current.name}
+          </button>
+          <div className="text-[12.5px] text-text-muted truncate">
+            {current.album?.id ? (
+              <Link href={`/album/${current.album.id}`} className="hover:underline hover:text-white">
+                {current.primaryArtists}
+              </Link>
+            ) : (
+              current.primaryArtists
+            )}
           </div>
         </div>
-        <LikeButton song={current} size="md" className="shrink-0" />
+        <LikeButton song={current} size="sm" className="shrink-0" />
       </div>
 
-      {/* Controls + progress */}
-      <div className="flex flex-col items-center gap-1 min-w-0">
-        <div className="flex items-center gap-1">
-          <button
-            onClick={toggleShuffle}
-            className={cn(
-              "h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white relative",
-              shuffle && "text-[var(--color-accent)] hover:text-[var(--color-accent)]",
-            )}
-            aria-label="Shuffle"
-          >
-            <Shuffle className="h-4 w-4" />
-            {shuffle && (
-              <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-0.5 w-1 rounded-full bg-[var(--color-accent)]" />
-            )}
-          </button>
-          <button
-            onClick={prev}
-            className="h-9 w-9 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white"
-            aria-label="Previous"
-          >
-            <SkipBack className="h-5 w-5 fill-current" />
-          </button>
-          <button
-            onClick={togglePlay}
-            className="btn-3d h-11 w-11 grid place-items-center rounded-full bg-white text-black hover:scale-105 active:scale-95 transition-transform"
-            aria-label={isPlaying ? "Pause" : "Play"}
-          >
-            {isLoading ? (
-              <span className="h-4 w-4 rounded-full border-2 border-black/30 border-t-black animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="h-[18px] w-[18px] fill-black" />
-            ) : (
-              <Play className="h-[18px] w-[18px] fill-black ml-0.5" />
-            )}
-          </button>
-          <button
-            onClick={next}
-            className="h-9 w-9 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white"
-            aria-label="Next"
-          >
-            <SkipForward className="h-5 w-5 fill-current" />
-          </button>
-          <button
-            onClick={cycleRepeat}
-            className={cn(
-              "h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white relative",
-              repeat !== "off" && "text-[var(--color-accent)] hover:text-[var(--color-accent)]",
-            )}
-            aria-label="Repeat"
-          >
-            {repeat === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
-            {repeat !== "off" && (
-              <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 h-0.5 w-1 rounded-full bg-[var(--color-accent)]" />
-            )}
-          </button>
-        </div>
-        <div className="flex items-center gap-2 w-full max-w-[480px]">
-          <span className="text-[11px] text-[var(--color-text-muted)] tabular-nums w-10 text-right">
-            {formatTime(currentTime)}
-          </span>
-          <Slider
-            value={[currentTime]}
-            max={Math.max(duration, 1)}
-            step={0.1}
-            onValueChange={(v) => seek(v[0])}
-            className="flex-1"
-          />
-          <span className="text-[11px] text-[var(--color-text-muted)] tabular-nums w-10">
-            {formatTime(duration)}
-          </span>
-        </div>
+      <div className="relative flex flex-col items-center gap-0.5 min-w-0">
+        <TransportControls />
+        <SeekBar className="max-w-[560px]" />
       </div>
 
-      {/* Right side: volume, queue, lyrics, expand */}
-      <div className="flex items-center justify-end gap-1.5">
-        <Link
-          href={current.album?.id ? `/album/${current.album.id}` : "#"}
-          className="hidden xl:flex items-center gap-1 px-2 h-8 rounded-full hover:bg-white/8 text-xs text-[var(--color-text-muted)] hover:text-white"
-        >
-          <span className="truncate max-w-[140px]">{current.album?.name}</span>
-        </Link>
-        <button
-          onClick={() => {
-            if (!fullPlayerOpen) setFullPlayerOpen(true);
-            setLyricsOpen(!lyricsOpen);
-          }}
-          className={cn(
-            "h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white",
-            lyricsOpen && "text-[var(--color-accent)]",
-          )}
-          aria-label="Lyrics"
-        >
-          <Mic2 className="h-4 w-4" />
-        </button>
-        <button
-          onClick={() => {
-            if (!fullPlayerOpen) setFullPlayerOpen(true);
-            setQueueOpen(!queueOpen);
-          }}
-          className={cn(
-            "h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white",
-            queueOpen && "text-[var(--color-accent)]",
-          )}
-          aria-label="Queue"
-        >
-          <ListMusic className="h-4 w-4" />
-        </button>
-        <div className="hidden md:flex items-center gap-1.5 max-w-[150px]">
-          <button
-            onClick={toggleMute}
-            className="h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white shrink-0"
-            aria-label={muted ? "Unmute" : "Mute"}
-          >
-            {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-          </button>
-          <Slider
-            value={[muted ? 0 : volume * 100]}
-            max={100}
-            step={1}
-            onValueChange={(v) => setVolume(v[0] / 100)}
-            className="w-24"
-          />
-        </div>
+      <div className="relative flex items-center justify-end gap-1">
+        <PanelButton kind="lyrics" />
+        <PanelButton kind="queue" />
+        <VolumeControl className="w-32 ml-1" />
         <button
           onClick={() => setFullPlayerOpen(true)}
-          className="h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white"
-          aria-label="Expand"
+          className="h-8 w-8 grid place-items-center rounded-full text-text-muted hover:text-white"
+          aria-label="Full screen player"
         >
           <Maximize2 className="h-4 w-4" />
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** Mobile: compact floating card above the tab bar. Tap to expand. */
+function MobileBar() {
+  const current = usePlayer(selectCurrent)!;
+  const isPlaying = usePlayer((s) => s.isPlaying);
+  const isLoading = usePlayer((s) => s.isLoading);
+  const togglePlay = usePlayer((s) => s.togglePlay);
+  const setFullPlayerOpen = usePlayer((s) => s.setFullPlayerOpen);
+  const progress = usePlayer((s) => (s.duration ? Math.min(1, s.currentTime / s.duration) : 0));
+
+  return (
+    <div className="lg:hidden px-2 pb-1.5">
+      <div
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest("button")) setFullPlayerOpen(true);
+        }}
+        className="relative flex items-center gap-3 rounded-xl p-2 pr-2.5 overflow-hidden cursor-pointer shadow-[0_12px_30px_-12px_rgba(0,0,0,0.8)]"
+        style={{
+          background:
+            "linear-gradient(90deg, color-mix(in srgb, var(--ambient) 55%, #0b0b12) 0%, color-mix(in srgb, var(--ambient) 30%, #0b0b12) 100%)",
+        }}
+      >
+        <Cover src={current.imageLow || current.image} className="h-11 w-11 shadow-md" rounded="rounded-md" />
+        <div className="min-w-0 flex-1">
+          <div className="text-[13.5px] font-semibold truncate">{current.name}</div>
+          <div className="text-[12px] text-white/70 truncate">{current.primaryArtists}</div>
+        </div>
+        <LikeButton song={current} size="sm" />
+        <button
+          onClick={togglePlay}
+          className="h-10 w-10 grid place-items-center rounded-full text-white"
+          aria-label={isPlaying ? "Pause" : "Play"}
+        >
+          {isLoading && isPlaying ? (
+            <span className="h-5 w-5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+          ) : isPlaying ? (
+            <Pause className="h-6 w-6 fill-white" />
+          ) : (
+            <Play className="h-6 w-6 fill-white" />
+          )}
+        </button>
+        <div className="absolute left-2 right-2 bottom-0 h-[2px] rounded-full bg-white/20 overflow-hidden">
+          <div className="h-full bg-white rounded-full" style={{ width: `${progress * 100}%` }} />
+        </div>
       </div>
     </div>
   );

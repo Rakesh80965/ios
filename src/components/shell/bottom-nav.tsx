@@ -16,7 +16,7 @@ const ITEMS: Item[] = [
     href: "/",
     label: "Home",
     match: (p) => p === "/",
-    render: (active) => <Home className={cn("h-5 w-5", active && "text-accent")} />,
+    render: (active) => <Home className={cn("h-[22px] w-[22px]", active && "fill-white/15")} />,
   },
   {
     href: "/search",
@@ -27,10 +27,10 @@ const ITEMS: Item[] = [
       <img
         src="/icons/search.png"
         alt=""
-        width={20}
-        height={20}
+        width={21}
+        height={21}
         draggable={false}
-        className={cn("transition-all", active ? "opacity-100 drop-shadow-[0_0_6px_rgba(168,85,247,0.6)]" : "opacity-80")}
+        className={cn("transition-all", active ? "opacity-100" : "opacity-70")}
       />
     ),
   },
@@ -38,16 +38,16 @@ const ITEMS: Item[] = [
     href: "/library",
     label: "Library",
     match: (p) => p.startsWith("/library"),
-    render: (active) => <Library className={cn("h-5 w-5", active && "text-accent")} />,
+    render: (active) => <Library className={cn("h-[22px] w-[22px]", active && "fill-white/15")} />,
   },
 ];
 
-/** Mobile/tablet bottom tab bar. Hidden on lg+ where the sidebar is shown instead. */
+/** Mobile/tablet tab bar. Hidden on lg+ where the sidebar is shown instead. */
 export function BottomNav() {
   const pathname = usePathname();
   return (
     <nav
-      className="lg:hidden mx-3 mb-3 glass rounded-2xl px-2 py-2 grid grid-cols-3 gap-1"
+      className="lg:hidden grid grid-cols-3 border-t border-white/[0.06] bg-[#07070b]/90 backdrop-blur-2xl pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5"
       aria-label="Primary"
     >
       {ITEMS.map(({ href, label, match, render }) => {
@@ -57,15 +57,14 @@ export function BottomNav() {
             key={href}
             href={href}
             className={cn(
-              "flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors",
-              active
-                ? "text-white bg-white/10"
-                : "text-text-muted hover:text-white hover:bg-white/5",
+              "relative flex flex-col items-center justify-center gap-1 py-1.5 transition-colors",
+              active ? "text-white" : "text-text-dim hover:text-white",
             )}
             aria-current={active ? "page" : undefined}
           >
             {render(active)}
-            <span className="text-[10px] font-medium">{label}</span>
+            <span className="text-[10.5px] font-semibold">{label}</span>
+            {active && <span className="absolute top-0 h-[3px] w-8 rounded-full bg-brand" />}
           </Link>
         );
       })}

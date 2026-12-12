@@ -1,109 +1,152 @@
 "use client";
 import * as React from "react";
-import { Mic2, X } from "lucide-react";
+import { Mic2 } from "lucide-react";
 import { selectCurrent, usePlayer } from "@/store/player";
-import type { Lyrics } from "@/lib/types";
+import type { Lyrics, Song } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function LyricsPanel() {
+const PROVIDER_LABEL: Record<NonNullable<Lyrics["provider"]>, string> = {
+  lrclib: "Synced lyrics from LRCLIB",
+  jiosaavn: "Lyrics from JioSaavn",
+  ytmusic: "Lyrics from YouTube Music",
+};
+
+const lyricsCache = new Map<string, Lyrics>();
+
+function lyricsUrl(song: Song) {
+  const p = new URLSearchParams({
+    id: song.id,
+    name: song.name,
+    artists: song.primaryArtists,
+    duration: String(song.duration || 0),
+    source: song.source ?? "jiosaavn",
+  });
+  if (song.youtubeId) p.set("ytid", song.youtubeId);
+  return `/api/lyrics?${p}`;
+}
+
+/**
+ * Lyrics with real line timing when available (LRCLIB): the current line is
+ * lit, the view follows along, and tapping a line jumps the song to it.
+ */
+export function LyricsPanel({ className }: { className?: string }) {
   const current = usePlayer(selectCurrent);
-  const setLyricsOpen = usePlayer((s) => s.setLyricsOpen);
   const currentTime = usePlayer((s) => s.currentTime);
-  const duration = usePlayer((s) => s.duration);
+  const seek = usePlayer((s) => s.seek);
 
   const [lyrics, setLyrics] = React.useState<Lyrics | null>(null);
   const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    let cancelled = false;
-    if (!current?.id) {
+    if (!current) {
       setLyrics(null);
       return;
     }
-    if (current.hasLyrics === false) {
-      setLyrics({ hasSync: false, lines: [], plain: "" });
+    const hit = lyricsCache.get(current.id);
+    if (hit) {
+      setLyrics(hit);
       return;
     }
+    const ctrl = new AbortController();
     setLoading(true);
-    setError(null);
-    fetch(`/api/lyrics?id=${encodeURIComponent(current.id)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
+    setLyrics(null);
+    fetch(lyricsUrl(current), { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : { hasSync: false, lines: [] }))
+      .then((data: Lyrics) => {
+        lyricsCache.set(current.id, data);
         setLyrics(data);
       })
-      .catch(() => !cancelled && setError("Could not load lyrics"))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [current?.id, current?.hasLyrics]);
+      .catch(() => {})
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+    // Re-fetch only when the song changes, not when the queue entry is patched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.id]);
 
-  // Pseudo-sync: highlight a line based on currentTime / duration ratio.
-  const activeLine =
-    lyrics && lyrics.lines.length > 0 && duration > 0
-      ? Math.min(lyrics.lines.length - 1, Math.floor((currentTime / duration) * lyrics.lines.length))
-      : -1;
+  const synced = !!lyrics?.hasSync;
+  const lines = lyrics?.lines ?? [];
 
-  const activeRef = React.useRef<HTMLDivElement>(null);
+  // Active line: the last one whose timestamp has passed (a touch early feels right).
+  let active = -1;
+  if (synced) {
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].time <= currentTime + 0.3) active = i;
+      else break;
+    }
+  }
+
+  // Follow the active line, unless the listener has just scrolled by hand.
+  const scrollerRef = React.useRef<HTMLDivElement>(null);
+  const activeRef = React.useRef<HTMLButtonElement>(null);
+  const manualUntil = React.useRef(0);
   React.useEffect(() => {
+    if (!synced || Date.now() < manualUntil.current) return;
     activeRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [activeLine]);
+  }, [active, synced]);
+  const onManualScroll = () => {
+    manualUntil.current = Date.now() + 3500;
+  };
 
   return (
-    <div className="w-full md:w-[420px] md:h-full glass md:border-l border-t md:border-t-0 border-white/8 flex flex-col md:max-h-none max-h-[55vh]">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/8">
-        <div className="flex items-center gap-2">
-          <Mic2 className="h-4 w-4" />
-          <div className="text-sm font-semibold">Lyrics</div>
-        </div>
-        <button
-          onClick={() => setLyricsOpen(false)}
-          className="h-8 w-8 grid place-items-center rounded-full hover:bg-white/8 text-[var(--color-text-muted)] hover:text-white"
-          aria-label="Close lyrics"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-6 py-8">
+    <div className={cn("flex flex-col min-h-0 h-full", className)}>
+      <div
+        ref={scrollerRef}
+        onWheel={onManualScroll}
+        onTouchMove={onManualScroll}
+        className="flex-1 overflow-y-auto scrollbar-none px-6 sm:px-8 py-10 [mask-image:linear-gradient(180deg,transparent,black_12%,black_85%,transparent)]"
+      >
         {!current ? (
-          <div className="text-center text-[var(--color-text-muted)] text-sm">No song playing</div>
+          <Empty text="Nothing playing" />
         ) : loading ? (
-          <div className="space-y-3">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-5 rounded bg-white/4 animate-pulse" style={{ width: `${50 + Math.random() * 40}%` }} />
+          <div className="space-y-5">
+            {[72, 55, 84, 63, 78, 46, 69].map((w, i) => (
+              <div key={i} className="skeleton h-7 rounded-lg" style={{ width: `${w}%` }} />
             ))}
           </div>
-        ) : error ? (
-          <div className="text-center text-[var(--color-text-muted)] text-sm">{error}</div>
-        ) : !lyrics || lyrics.lines.length === 0 ? (
-          <div className="text-center text-[var(--color-text-muted)] text-sm">
-            No lyrics available for this song
-          </div>
+        ) : !lines.length ? (
+          <Empty text="No lyrics found for this song" />
         ) : (
-          <div className="space-y-4">
-            {lyrics.lines.map((line, i) => (
-              <div
-                key={i}
-                ref={i === activeLine ? activeRef : undefined}
-                className={cn(
-                  "text-lg font-semibold leading-snug transition-all duration-300",
-                  i === activeLine
-                    ? "text-white scale-[1.02]"
-                    : "text-[var(--color-text-muted)]",
-                  i < activeLine && "opacity-60",
-                )}
-              >
-                {line.text}
-              </div>
-            ))}
-            {lyrics.copyright && (
-              <div className="text-xs text-[var(--color-text-dim)] pt-6">{lyrics.copyright}</div>
-            )}
+          <div className="space-y-1 pb-[30vh]">
+            {lines.map((line, i) => {
+              const isActive = i === active;
+              return (
+                <button
+                  key={`${i}-${line.time}`}
+                  ref={isActive ? activeRef : undefined}
+                  onClick={() => synced && seek(line.time)}
+                  disabled={!synced}
+                  className={cn(
+                    "block w-full text-left font-display font-bold tracking-tight leading-snug py-1.5 transition-all duration-500 origin-left",
+                    synced ? "text-[22px] sm:text-[28px] cursor-pointer hover:text-white/90" : "text-[19px] sm:text-[22px] text-white/85 cursor-default",
+                    synced && (isActive ? "text-white scale-[1.02]" : i < active ? "text-white/40" : "text-white/25"),
+                  )}
+                >
+                  {line.text}
+                </button>
+              );
+            })}
           </div>
         )}
+      </div>
+      {lyrics && lines.length > 0 && (
+        <div className="px-6 sm:px-8 py-3 text-[11px] text-white/40 border-t border-white/[0.06]">
+          {lyrics.provider ? PROVIDER_LABEL[lyrics.provider] : "Lyrics"}
+          {!synced && " · not time-synced"}
+          {lyrics.copyright && <span className="block mt-0.5 line-clamp-1">{lyrics.copyright}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Empty({ text }: { text: string }) {
+  return (
+    <div className="h-full min-h-[200px] grid place-items-center text-center text-white/50">
+      <div>
+        <Mic2 className="h-8 w-8 mx-auto mb-3 opacity-60" />
+        <p className="text-sm">{text}</p>
       </div>
     </div>
   );

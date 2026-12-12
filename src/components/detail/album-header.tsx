@@ -1,130 +1,107 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Play, Pause, Heart, Plus, Share2 } from "lucide-react";
+import { Heart, ListPlus, Radio, Share2 } from "lucide-react";
 import type { Album } from "@/lib/types";
-import { selectCurrent, usePlayer } from "@/store/player";
+import { usePlayer } from "@/store/player";
 import { useLibrary } from "@/store/library";
-import { Button } from "@/components/ui/button";
+import { toast } from "@/store/toast";
+import {
+  DetailHero,
+  HeroIconButton,
+  HeroPlayButton,
+  HeroShuffleButton,
+  shareLink,
+} from "./hero";
 
 export function AlbumHeader({ album }: { album: Album }) {
-  const current = usePlayer(selectCurrent);
-  const isPlaying = usePlayer((s) => s.isPlaying);
-  const togglePlay = usePlayer((s) => s.togglePlay);
-  const playQueue = usePlayer((s) => s.playQueue);
-  const createPlaylist = useLibrary((s) => s.createPlaylist);
-  const addToPlaylist = useLibrary((s) => s.addSongToPlaylist);
+  const songs = React.useMemo(() => album.songs ?? [], [album.songs]);
+  const allLiked = useLibrary((s) => songs.length > 0 && songs.every((x) => s.liked[x.id]));
 
-  const songs = album.songs ?? [];
-  const albumIds = new Set(songs.map((s) => s.id));
-  const isAlbumPlaying = isPlaying && current && albumIds.has(current.id);
-
-  const handlePlay = () => {
-    if (isAlbumPlaying) {
-      togglePlay();
-      return;
-    }
-    if (current && albumIds.has(current.id)) {
-      togglePlay();
-      return;
-    }
-    if (songs.length) playQueue(songs, 0);
-  };
+  const meta = (
+    <>
+      {album.artists.length > 0 ? (
+        album.artists.slice(0, 4).map((a, i) => (
+          <span key={a.id || a.name}>
+            {i > 0 && ", "}
+            {a.id ? (
+              <Link href={`/artist/${a.id}`} className="font-semibold text-white hover:underline">
+                {a.name}
+              </Link>
+            ) : (
+              <span className="font-semibold text-white">{a.name}</span>
+            )}
+          </span>
+        ))
+      ) : (
+        <span className="font-semibold text-white">{album.primaryArtists}</span>
+      )}
+      {album.year && <span> · {album.year}</span>}
+      {songs.length > 0 && <span> · {songs.length} {songs.length === 1 ? "song" : "songs"}</span>}
+      {songs.length > 0 && <span> · {totalLength(songs.reduce((t, s) => t + (s.duration || 0), 0))}</span>}
+    </>
+  );
 
   return (
-    <div className="relative -mx-3 lg:-mx-6 -mt-6 mb-6">
-      <div
-        className="absolute inset-0 -z-10"
-        style={{
-          background: album.image
-            ? `linear-gradient(180deg, rgba(0,0,0,0.1) 0%, rgba(0,0,0,0.7) 60%, var(--color-bg) 100%), url(${album.image}) center/cover no-repeat`
-            : undefined,
-          filter: "saturate(120%) blur(4px)",
-        }}
-      />
-      <div className="px-3 lg:px-6 pt-10 pb-8 flex flex-col md:flex-row items-end gap-6">
-        <div className="h-48 w-48 md:h-56 md:w-56 rounded-md overflow-hidden shadow-2xl shrink-0 bg-white/4">
-          {album.image && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={album.image} alt={album.name} className="w-full h-full object-cover" />
-          )}
-        </div>
-        <div className="min-w-0">
-          <div className="text-xs uppercase tracking-wider text-white/70 mb-2">Album</div>
-          <h1 className="text-4xl md:text-6xl font-bold tracking-tight text-gradient line-clamp-2">
-            {album.name}
-          </h1>
-          <div className="text-sm text-white/80 mt-4">
-            {album.artists.length > 0 ? (
-              album.artists.slice(0, 4).map((a, i) => (
-                <span key={a.id || a.name}>
-                  {i > 0 && ", "}
-                  {a.id ? (
-                    <Link href={`/artist/${a.id}`} className="hover:underline">
-                      {a.name}
-                    </Link>
-                  ) : (
-                    a.name
-                  )}
-                </span>
-              ))
-            ) : (
-              <span>{album.primaryArtists}</span>
-            )}
-            {album.year && <span className="text-white/60"> · {album.year}</span>}
-            {songs.length > 0 && (
-              <span className="text-white/60"> · {songs.length} songs</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="px-3 lg:px-6 pb-6 flex items-center gap-3">
-        <Button
-          variant="accent"
-          size="iconXl"
-          onClick={handlePlay}
-          aria-label={isAlbumPlaying ? "Pause" : "Play album"}
-        >
-          {isAlbumPlaying ? <Pause className="h-6 w-6 fill-white" /> : <Play className="h-6 w-6 fill-white ml-0.5" />}
-        </Button>
-        <Button
-          variant="ghost"
-          size="iconMd"
-          onClick={() => {
-            const p = createPlaylist(album.name);
-            songs.forEach((s) => addToPlaylist(p.id, s));
-          }}
-          aria-label="Save album as playlist"
-        >
-          <Plus className="h-5 w-5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="iconMd"
-          aria-label="Share"
-          onClick={() => {
-            if (navigator.clipboard && album.url) {
-              navigator.clipboard.writeText(album.url);
-            }
-          }}
-        >
-          <Share2 className="h-5 w-5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="iconMd"
-          aria-label="Like all"
-          onClick={() => {
-            const lib = useLibrary.getState();
-            songs.forEach((s) => {
-              if (!lib.liked[s.id]) lib.toggleLike(s);
-            });
-          }}
-        >
-          <Heart className="h-5 w-5" />
-        </Button>
-      </div>
-    </div>
+    <DetailHero
+      image={album.image}
+      label="Album"
+      title={album.name}
+      meta={meta}
+      actions={
+        <>
+          <HeroPlayButton songs={songs} label="Play album" />
+          <HeroShuffleButton songs={songs} />
+          <HeroIconButton
+            label={allLiked ? "All songs liked" : "Like every song"}
+            active={allLiked}
+            disabled={!songs.length}
+            onClick={() => {
+              const lib = useLibrary.getState();
+              if (allLiked) {
+                songs.forEach((s) => lib.liked[s.id] && lib.toggleLike(s));
+                toast("Removed from Liked Songs");
+              } else {
+                const added = songs.filter((s) => !lib.liked[s.id]);
+                added.forEach((s) => lib.toggleLike(s));
+                toast(`Added ${added.length} ${added.length === 1 ? "song" : "songs"} to Liked Songs`);
+              }
+            }}
+          >
+            <Heart className={allLiked ? "h-5 w-5 fill-current" : "h-5 w-5"} />
+          </HeroIconButton>
+          <HeroIconButton
+            label="Save as playlist"
+            disabled={!songs.length}
+            onClick={() => {
+              const lib = useLibrary.getState();
+              const p = lib.createPlaylist(album.name);
+              songs.forEach((s) => lib.addSongToPlaylist(p.id, s));
+              toast(`Saved “${album.name}” to your playlists`);
+            }}
+          >
+            <ListPlus className="h-5 w-5" />
+          </HeroIconButton>
+          <HeroIconButton
+            label="Album radio"
+            disabled={!songs.length}
+            onClick={() => {
+              usePlayer.getState().startRadio(songs[0]);
+              toast(`Starting radio from “${album.name}”`);
+            }}
+          >
+            <Radio className="h-5 w-5" />
+          </HeroIconButton>
+          <HeroIconButton label="Share" onClick={() => shareLink(album.url, album.name)}>
+            <Share2 className="h-5 w-5" />
+          </HeroIconButton>
+        </>
+      }
+    />
   );
+}
+
+function totalLength(seconds: number) {
+  const m = Math.round(seconds / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`;
 }

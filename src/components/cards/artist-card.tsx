@@ -1,30 +1,35 @@
 "use client";
 import Link from "next/link";
-import { Mic2 } from "lucide-react";
 import type { ArtistDetail } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Cover } from "@/components/ui/cover";
 
-export function ArtistCard({ artist, className }: { artist: ArtistDetail; className?: string }) {
+export function ArtistCard({
+  artist,
+  className,
+  href,
+  caption = "Artist",
+}: {
+  artist: Pick<ArtistDetail, "id" | "name" | "image">;
+  className?: string;
+  /** Override the link (e.g. to a search when there's no artist id). */
+  href?: string;
+  caption?: string;
+}) {
   return (
     <Link
-      href={`/artist/${artist.id}`}
-      className={cn(
-        "group surface-card p-3 hover-lift block text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/60",
-        className,
-      )}
+      href={href ?? `/artist/${artist.id}`}
+      className={cn("group block rounded-2xl p-2.5 text-center transition-colors hover:bg-white/[0.06]", className)}
     >
-      <div className="relative aspect-square rounded-full overflow-hidden mb-3 bg-white/4 mx-auto w-[80%]">
-        {artist.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={artist.image} alt={artist.name} loading="lazy" className="w-full h-full object-cover" />
-        ) : (
-          <div className="w-full h-full grid place-items-center">
-            <Mic2 className="h-8 w-8 text-[var(--color-text-muted)]" />
-          </div>
-        )}
-      </div>
-      <div className="text-sm font-semibold line-clamp-1">{artist.name}</div>
-      <div className="text-xs text-[var(--color-text-muted)] mt-0.5">Artist</div>
+      <Cover
+        src={artist.image}
+        alt={artist.name}
+        className="aspect-square w-full shadow-[0_14px_30px_-14px_rgba(0,0,0,0.8)]"
+        rounded="rounded-full"
+        imgClassName="transition-transform duration-700 ease-out group-hover:scale-[1.05]"
+      />
+      <div className="mt-2.5 text-[14px] font-semibold truncate">{artist.name}</div>
+      <div className="text-[12.5px] text-text-muted mt-0.5">{caption}</div>
     </Link>
   );
 }

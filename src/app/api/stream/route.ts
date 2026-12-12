@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { cdnFetch, cdnHostAllowed } from "@/lib/cdn-fetch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,33 +10,32 @@ export const dynamic = "force-dynamic";
  *  - Mixed CORS issues
  *  - Some networks blocking *.saavncdn.com directly
  *
- * Streams the body straight through and forwards the Range header so seeking works.
+ * Streams the body straight through and forwards the Range header so seeking
+ * works. A CDN connection that hangs or resets is retried (lib/cdn-fetch.ts);
+ * when the listener goes away the upstream download is cancelled too.
  */
 export async function GET(req: NextRequest) {
   const url = req.nextUrl.searchParams.get("url");
   if (!url) return new Response("missing url", { status: 400 });
 
   // Allow-list: only proxy JioSaavn CDN hosts to avoid being an open relay.
-  let host: string;
+  const allowed = cdnHostAllowed(url);
+  if (allowed === null) return new Response("bad url", { status: 400 });
+  if (!allowed) return new Response("host not allowed", { status: 403 });
+
+  let upstream: Response;
   try {
-    host = new URL(url).hostname;
-  } catch {
-    return new Response("bad url", { status: 400 });
+    upstream = await cdnFetch(url, {
+      range: req.headers.get("range") ?? undefined,
+      signal: req.signal,
+    });
+  } catch (e) {
+    // The listener skipped ahead or closed the tab — nobody is waiting for an answer.
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+    const cause = (e as { cause?: { code?: string; message?: string } })?.cause;
+    console.warn("[stream] CDN unreachable:", cause?.code ?? cause?.message ?? (e as Error)?.message ?? e);
+    return new Response("upstream unavailable", { status: 502 });
   }
-  if (!/\.saavncdn\.com$/i.test(host)) {
-    return new Response("host not allowed", { status: 403 });
-  }
-
-  const range = req.headers.get("range") ?? undefined;
-  const headers: Record<string, string> = {
-    "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-    Accept: "*/*",
-    Referer: "https://www.jiosaavn.com/",
-  };
-  if (range) headers["Range"] = range;
-
-  const upstream = await fetch(url, { headers, cache: "no-store" });
 
   const passHeaders = new Headers();
   for (const h of [
@@ -45,14 +45,14 @@ export async function GET(req: NextRequest) {
     "accept-ranges",
     "last-modified",
     "etag",
-    "cache-control",
   ]) {
     const v = upstream.headers.get(h);
     if (v) passHeaders.set(h, v);
   }
   // Default to audio/mp4 if upstream omits Content-Type.
   if (!passHeaders.get("content-type")) passHeaders.set("content-type", "audio/mp4");
-  passHeaders.set("Cache-Control", "public, max-age=86400");
+  // Never let an error page be remembered as the song.
+  passHeaders.set("Cache-Control", upstream.ok ? "public, max-age=86400" : "no-store");
 
   return new Response(upstream.body, {
     status: upstream.status,

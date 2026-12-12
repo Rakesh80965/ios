@@ -1,8 +1,9 @@
 "use client";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { Song } from "@/lib/types";
+import type { RecRequest, Song } from "@/lib/types";
 import { useLibrary } from "@/store/library";
+import { buildProfile, exclusions, pickRadioSeeds } from "@/lib/taste";
 
 export type RepeatMode = "off" | "all" | "one";
 
@@ -51,8 +52,17 @@ interface PlayerState {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   toggleAutoplay: () => void;
-  /** Internal: triggered when next() would stop. Fetches suggestions and appends them. */
-  loadSuggestionsAndAppend: () => Promise<void>;
+  /**
+   * Ask the recommender for songs that follow the current one and append them.
+   * `advance: true` means playback has run off the end of the queue and should
+   * jump to the first suggestion when it arrives; the default just tops the
+   * queue up in the background without disturbing what's playing.
+   */
+  loadSuggestionsAndAppend: (opts?: { advance?: boolean }) => Promise<void>;
+  /** Replace the queue with `song` and keep it going with similar songs. */
+  startRadio: (song: Song) => void;
+  /** Drop the upcoming autoplay suggestions and fetch a fresh set. */
+  refreshSuggestions: () => void;
   addToQueue: (song: Song) => void;
   playNext: (song: Song) => void;
   removeFromQueue: (queueIndex: number) => void;
@@ -76,6 +86,12 @@ function shuffleArray<T>(arr: T[], pinIndex = 0): T[] {
   }
   return [pinned, ...result];
 }
+
+/**
+ * Set when the listener reaches the end of the queue while a suggestion fetch
+ * is already in flight — that fetch should advance playback when it lands.
+ */
+let pendingAdvance = false;
 
 export const usePlayer = create<PlayerState>()(
   persist(
@@ -149,8 +165,8 @@ export const usePlayer = create<PlayerState>()(
         } else if (repeat === "all") {
           set({ index: 0, currentTime: 0, isPlaying: true });
         } else if (autoplay) {
-          // Queue ended — fetch suggestions in the background and resume playback.
-          void get().loadSuggestionsAndAppend();
+          // Queue ended — fetch suggestions and resume playback when they land.
+          void get().loadSuggestionsAndAppend({ advance: true });
         } else {
           set({ isPlaying: false });
         }
@@ -193,67 +209,91 @@ export const usePlayer = create<PlayerState>()(
       },
       toggleAutoplay: () => set({ autoplay: !get().autoplay }),
 
-      loadSuggestionsAndAppend: async () => {
+      loadSuggestionsAndAppend: async (opts) => {
+        if (opts?.advance) pendingAdvance = true;
         const { queue, index, loadingSuggestions } = get();
-        if (loadingSuggestions) return;
+        if (loadingSuggestions) return; // the in-flight fetch will honour pendingAdvance
         const current = queue[index];
-
-        // Build a multi-seed list from the user's actual listening history:
-        // current track (recent context) + top-played (taste) + a random liked
-        // (curated favorite). YouTube-sourced ids can't seed JioSaavn.
-        const lib = useLibrary.getState();
-        const top = lib.topPlayed(3);
-        const likedSongs = Object.values(lib.liked);
-        const randomLiked = likedSongs.length
-          ? likedSongs[Math.floor(Math.random() * likedSongs.length)]
-          : null;
-        const recent = lib.recent.slice(0, 2);
-
-        const candidateSeeds = [current, ...top, randomLiked, ...recent]
-          .filter((s): s is Song => !!s && !!s.id && s.source !== "youtube")
-          .map((s) => s.id);
-        const seedIds = Array.from(new Set(candidateSeeds)).slice(0, 4);
-        if (seedIds.length === 0) {
-          set({ isPlaying: false });
+        if (!current) {
+          pendingAdvance = false;
           return;
         }
 
+        const stop = () => {
+          const shouldStop = pendingAdvance;
+          pendingAdvance = false;
+          set(shouldStop ? { isPlaying: false, loadingSuggestions: false } : { loadingSuggestions: false });
+        };
+
         set({ loadingSuggestions: true });
         try {
-          // Exclude the current queue AND the user's recently-played to keep things fresh.
-          const excludeIds = new Set<string>();
-          for (const s of queue) excludeIds.add(s.id);
-          for (const s of lib.recent.slice(0, 30)) excludeIds.add(s.id);
-          const exclude = Array.from(excludeIds).join(",");
-
-          const r = await fetch(
-            `/api/suggest?ids=${seedIds.map(encodeURIComponent).join(",")}&exclude=${encodeURIComponent(exclude)}&n=25`,
-          );
-          if (!r.ok) throw new Error("suggest failed");
+          const lib = useLibrary.getState();
+          const body: RecRequest = {
+            seeds: pickRadioSeeds(lib, current),
+            profile: buildProfile(lib),
+            // Nothing already queued, recently heard or disliked.
+            ...exclusions(lib, queue),
+            mode: "radio",
+            limit: 20,
+          };
+          const r = await fetch("/api/recommend", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!r.ok) throw new Error("recommend failed");
           const { results } = (await r.json()) as { results: Song[] };
-          if (!Array.isArray(results) || results.length === 0) {
-            set({ isPlaying: false, loadingSuggestions: false });
+
+          const cur = get();
+          const queued = new Set(cur.queue.map((s) => s.id));
+          const fresh = (Array.isArray(results) ? results : []).filter((s) => !queued.has(s.id));
+          if (fresh.length === 0) {
+            stop();
             return;
           }
-          const cur = get();
-          const newQueue = [...cur.queue, ...results];
           const suggestedIds = { ...cur.suggestedIds };
-          for (const s of results) suggestedIds[s.id] = true;
-          // Advance only if the user is currently AT the end of the queue
-          // (this also runs from pre-fetch, where we should NOT jump).
-          const atEnd = cur.index >= cur.queue.length - 1;
+          for (const s of fresh) suggestedIds[s.id] = true;
+
+          // Only jump if playback is actually waiting at the end of the queue.
+          const advance = pendingAdvance && cur.index >= cur.queue.length - 1;
+          pendingAdvance = false;
           set({
-            queue: newQueue,
-            originalQueue: [...cur.originalQueue, ...results],
-            index: atEnd ? cur.index + 1 : cur.index,
-            currentTime: atEnd ? 0 : cur.currentTime,
-            isPlaying: atEnd ? true : cur.isPlaying,
+            queue: [...cur.queue, ...fresh],
+            originalQueue: [...cur.originalQueue, ...fresh],
             suggestedIds,
             loadingSuggestions: false,
+            ...(advance ? { index: cur.index + 1, currentTime: 0, isPlaying: true } : {}),
           });
         } catch {
-          set({ isPlaying: false, loadingSuggestions: false });
+          stop();
         }
+      },
+
+      startRadio: (song) => {
+        pendingAdvance = false;
+        set({
+          queue: [song],
+          originalQueue: [song],
+          index: 0,
+          isPlaying: true,
+          currentTime: 0,
+          suggestedIds: {},
+        });
+        void get().loadSuggestionsAndAppend();
+      },
+
+      refreshSuggestions: () => {
+        const { queue, originalQueue, index, suggestedIds } = get();
+        const keep = (s: Song, i: number) => i <= index || !suggestedIds[s.id];
+        const dropped = new Set(queue.filter((s, i) => !keep(s, i)).map((s) => s.id));
+        const nextSuggested = { ...suggestedIds };
+        for (const id of dropped) delete nextSuggested[id];
+        set({
+          queue: queue.filter(keep),
+          originalQueue: originalQueue.filter((s) => !dropped.has(s.id) || s.id === queue[index]?.id),
+          suggestedIds: nextSuggested,
+        });
+        void get().loadSuggestionsAndAppend();
       },
 
       addToQueue: (song) => set({ queue: [...get().queue, song], originalQueue: [...get().originalQueue, song] }),
@@ -320,6 +360,7 @@ export const usePlayer = create<PlayerState>()(
     {
       name: "player-state",
       storage: createJSONStorage(() => localStorage),
+      skipHydration: true,
       partialize: (s) => ({
         volume: s.volume,
         muted: s.muted,

@@ -65,6 +65,30 @@ function normalizeArtists(more: Raw | undefined): Artist[] {
   return names.map((n) => ({ id: "", name: decodeHtml(n) }));
 }
 
+/**
+ * Display string for a song's main artists.
+ *
+ * `artistMap.primary_artists` is the only field present under every API
+ * context. `subtitle` is the fallback, but on the web context it reads
+ * "Artist A, Artist B - Album", so the album suffix has to come off.
+ */
+function primaryArtistNames(raw: Raw, more: Raw): string {
+  const map = get(more, "artistMap") as Raw | undefined;
+  const primary = get(map, "primary_artists");
+  if (Array.isArray(primary) && primary.length) {
+    const names = (primary as Raw[]).map((a) => decodeHtml(str(a.name))).filter(Boolean);
+    if (names.length) return names.join(", ");
+  }
+  const explicit = str(more.primary_artists);
+  if (explicit) return decodeHtml(explicit);
+  const subtitle = decodeHtml(str(raw.subtitle));
+  const album = decodeHtml(str(more.album));
+  if (album && subtitle.endsWith(` - ${album}`)) {
+    return subtitle.slice(0, -(album.length + 3));
+  }
+  return subtitle;
+}
+
 export function normalizeSong(raw: Raw): Song {
   const more = (raw.more_info as Raw) ?? {};
   const encrypted = str(more.encrypted_media_url);
@@ -82,7 +106,7 @@ export function normalizeSong(raw: Raw): Song {
     image,
     imageLow: str(raw.image),
     artists: normalizeArtists(more),
-    primaryArtists: decodeHtml(str(more.primary_artists ?? raw.subtitle)),
+    primaryArtists: primaryArtistNames(raw, more),
     language: str(raw.language),
     year: str(raw.year),
     playCount: num(raw.play_count),
@@ -255,5 +279,6 @@ export function normalizeLyrics(raw: Raw): Lyrics {
     lines,
     plain: lyricsText.replace(/<br\s*\/?>/g, "\n"),
     copyright: str(raw.lyrics_copyright),
+    provider: "jiosaavn",
   };
 }

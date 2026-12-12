@@ -2,66 +2,52 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { Play, Youtube, Info, X } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlbumCard } from "@/components/cards/album-card";
 import { PlaylistCard } from "@/components/cards/playlist-card";
 import { ArtistCard } from "@/components/cards/artist-card";
 import { SongRow } from "@/components/cards/song-row";
-import { Search, Sparkles, Youtube } from "lucide-react";
+import { Rail } from "@/components/cards/rail";
+import { Cover } from "@/components/ui/cover";
 import { usePlayer } from "@/store/player";
 import { useLibrary } from "@/store/library";
+import { useHydrated } from "@/components/providers";
+import { songKey } from "@/lib/text";
 import type { SearchAllResults, Song, Album, Playlist, ArtistDetail } from "@/lib/types";
 
-function useFetchYouTube(q: string) {
-  return useFetchUrl<{ results: Song[] }>(q ? `/api/youtube/search?q=${encodeURIComponent(q)}` : "");
-}
-
-function useFetchUrl<T>(url: string) {
+function useFetchJson<T>(url: string) {
   const [data, setData] = React.useState<T | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!url) { setData(null); return; }
-    let cancelled = false;
+    if (!url) {
+      setData(null);
+      return;
+    }
+    const ctrl = new AbortController();
     setLoading(true);
     setError(null);
-    fetch(url)
+    fetch(url, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d) => !cancelled && setData(d))
-      .catch((e: Error) => !cancelled && setError(e.message))
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+      .then((d: T) => setData(d))
+      .catch((e: Error) => {
+        if (e.name !== "AbortError") setError(e.message);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
   }, [url]);
   return { data, loading, error };
 }
 
-function useFetchSearch<T>(q: string, type: string) {
-  const [data, setData] = React.useState<T | null>(null);
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+const searchUrl = (q: string, type: string) =>
+  q.trim() ? `/api/search?q=${encodeURIComponent(q)}&type=${type}` : "";
 
-  React.useEffect(() => {
-    if (!q.trim()) {
-      setData(null);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    fetch(`/api/search?q=${encodeURIComponent(q)}&type=${type}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error("Search failed");
-        return r.json();
-      })
-      .then((d) => !cancelled && setData(d))
-      .catch((e: Error) => !cancelled && setError(e.message))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [q, type]);
-
-  return { data, loading, error };
+interface YtmResponse {
+  results: Song[];
+  playable: boolean;
 }
 
 export function SearchClient() {
@@ -69,255 +55,208 @@ export function SearchClient() {
   const q = params.get("q") ?? "";
   const [tab, setTab] = React.useState("all");
 
-  const searchedSongs = useLibrary((s) => s.searchedSongs);
-  const clearSearchedSongs = useLibrary((s) => s.clearSearchedSongs);
+  // Back to "All" whenever the query changes.
+  React.useEffect(() => setTab("all"), [q]);
 
-  const allReq = useFetchSearch<SearchAllResults>(q, "all");
-  const songsReq = useFetchSearch<{ results: Song[] }>(tab === "songs" ? q : "", "songs");
-  const albumsReq = useFetchSearch<{ results: Album[] }>(tab === "albums" ? q : "", "albums");
-  const artistsReq = useFetchSearch<{ results: ArtistDetail[] }>(tab === "artists" ? q : "", "artists");
-  const playlistsReq = useFetchSearch<{ results: Playlist[] }>(tab === "playlists" ? q : "", "playlists");
-  // YouTube is lazy — only loads when its tab is selected (it's slow).
-  const ytReq = useFetchYouTube(tab === "youtube" ? q : "");
+  const allReq = useFetchJson<SearchAllResults>(searchUrl(q, "all"));
+  const ytmReq = useFetchJson<YtmResponse>(
+    q.trim() && (tab === "all" || tab === "ytmusic") ? `/api/ytmusic/search?q=${encodeURIComponent(q)}&n=30` : "",
+  );
+  const songsReq = useFetchJson<{ results: Song[] }>(tab === "songs" ? searchUrl(q, "songs") : "");
+  const albumsReq = useFetchJson<{ results: Album[] }>(tab === "albums" ? searchUrl(q, "albums") : "");
+  const artistsReq = useFetchJson<{ results: ArtistDetail[] }>(tab === "artists" ? searchUrl(q, "artists") : "");
+  const playlistsReq = useFetchJson<{ results: Playlist[] }>(tab === "playlists" ? searchUrl(q, "playlists") : "");
+  // Plain YouTube search is slow — only load it when its tab is opened.
+  const ytReq = useFetchJson<YtmResponse>(
+    tab === "youtube" && q.trim() ? `/api/youtube/search?q=${encodeURIComponent(q)}` : "",
+  );
 
-  if (!q.trim()) {
-    return (
-      <div className="animate-fade-in space-y-10">
-        {searchedSongs.length > 0 ? (
-          <section>
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <h2 className="text-xl font-bold tracking-tight">Recently searched</h2>
-                <p className="text-xs text-text-muted mt-0.5">
-                  Songs you&apos;ve played from search — tap to play again.
-                </p>
-              </div>
-              <button
-                onClick={clearSearchedSongs}
-                className="text-xs text-text-muted hover:text-white"
-              >
-                Clear all
-              </button>
-            </div>
-            <div className="surface-card p-2">
-              {searchedSongs.map((s, i) => (
-                <SongRow
-                  key={s.id}
-                  song={s}
-                  index={i}
-                  queue={searchedSongs}
-                  playedFrom="search"
-                />
-              ))}
-            </div>
-          </section>
-        ) : (
-          <div className="max-w-3xl mx-auto py-16 text-center">
-            <div className="h-16 w-16 mx-auto mb-6 rounded-2xl bg-linear-to-br from-accent/30 to-accent-2/30 grid place-items-center">
-              <Search className="h-7 w-7 text-white" />
-            </div>
-            <h1 className="text-3xl font-bold tracking-tight mb-2">Find your sound</h1>
-            <p className="text-text-muted">
-              Search for songs, albums, artists, and playlists from millions of tracks.
-            </p>
-            <div className="mt-8 grid grid-cols-2 md:grid-cols-4 gap-3 text-left">
-              {[
-                { q: "Arijit Singh", label: "Arijit Singh" },
-                { q: "Bollywood Hits", label: "Bollywood Hits" },
-                { q: "Pritam", label: "Pritam" },
-                { q: "Dhurandhar", label: "Dhurandhar" },
-              ].map((s) => (
-                <Link
-                  key={s.q}
-                  href={`/search?q=${encodeURIComponent(s.q)}`}
-                  className="surface-card hover-lift px-4 py-3 text-sm font-medium flex items-center gap-2"
-                >
-                  <Sparkles className="h-4 w-4 text-accent" />
-                  {s.label}
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
+  if (!q.trim()) return <BrowseHome />;
 
   const all = allReq.data;
+  // YouTube Music songs JioSaavn doesn't have — the reason to search both.
+  const saavnKeys = new Set((all?.songs ?? []).map((s) => songKey(s.name)));
+  const ytmOnly = (ytmReq.data?.results ?? []).filter((s) => !saavnKeys.has(songKey(s.name)));
 
   return (
     <div className="animate-fade-in">
-      <div className="mb-6">
-        <div className="text-xs uppercase tracking-wider text-text-muted mb-1">
-          Search results
-        </div>
-        <h1 className="text-3xl font-bold tracking-tight">&ldquo;{q}&rdquo;</h1>
-      </div>
-
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="all">All</TabsTrigger>
-          <TabsTrigger value="songs">Songs</TabsTrigger>
-          <TabsTrigger value="albums">Albums</TabsTrigger>
-          <TabsTrigger value="artists">Artists</TabsTrigger>
-          <TabsTrigger value="playlists">Playlists</TabsTrigger>
-          <TabsTrigger value="youtube" className="gap-1">
-            <Youtube className="h-3.5 w-3.5" /> YouTube
-          </TabsTrigger>
-        </TabsList>
+        <div className="sticky top-16 z-20 -mx-4 lg:-mx-8 px-4 lg:px-8 py-2 bg-[#0b0b12]/80 backdrop-blur-2xl">
+          <div className="overflow-x-auto scrollbar-none">
+            <TabsList className="w-max">
+              <TabsTrigger value="all">All</TabsTrigger>
+              <TabsTrigger value="songs">Songs</TabsTrigger>
+              <TabsTrigger value="ytmusic" className="gap-1.5">
+                <Youtube className="h-3.5 w-3.5" /> YouTube Music
+              </TabsTrigger>
+              <TabsTrigger value="albums">Albums</TabsTrigger>
+              <TabsTrigger value="artists">Artists</TabsTrigger>
+              <TabsTrigger value="playlists">Playlists</TabsTrigger>
+              <TabsTrigger value="youtube">Videos</TabsTrigger>
+            </TabsList>
+          </div>
+        </div>
 
         <TabsContent value="all">
-          {allReq.loading && <SkeletonGrid />}
-          {!allReq.loading && all && (
+          {allReq.loading && !all && <ListSkeleton rows={6} />}
+          {allReq.error && <ErrorBox msg="Search failed. Check your connection and try again." />}
+          {all && (
             <div className="space-y-10">
-              {all.topQuery && (
-                <section>
-                  <h2 className="text-xl font-bold mb-3">Top result</h2>
-                  <TopResultCard top={all.topQuery} />
-                </section>
+              {(all.topQuery || all.songs.length > 0) && (
+                <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+                  {all.topQuery ? (
+                    <section>
+                      <h2 className="text-2xl font-bold mb-3">Top result</h2>
+                      <TopResultCard top={all.topQuery} />
+                    </section>
+                  ) : all.songs[0] ? (
+                    <section>
+                      <h2 className="text-2xl font-bold mb-3">Top result</h2>
+                      <TopSongCard song={all.songs[0]} queue={all.songs} />
+                    </section>
+                  ) : null}
+                  {all.songs.length > 0 && (
+                    <section className="min-w-0">
+                      <div className="flex items-end justify-between mb-3">
+                        <h2 className="text-2xl font-bold">Songs</h2>
+                        <button onClick={() => setTab("songs")} className="text-xs font-semibold text-text-muted hover:text-white">
+                          Show all
+                        </button>
+                      </div>
+                      <div className="-mx-2">
+                        {all.songs.slice(0, 5).map((s, i) => (
+                          <SongRow key={s.id} song={s} index={i} queue={all.songs} showAlbum={false} hideIndex playedFrom="search" />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
               )}
-              {all.songs.length > 0 && (
+
+              {ytmOnly.length > 0 && (
                 <section>
-                  <div className="flex items-end justify-between mb-3">
-                    <h2 className="text-xl font-bold">Songs</h2>
-                    {all.songs.length > 20 && (
-                      <button
-                        onClick={() => setTab("songs")}
-                        className="text-xs text-text-muted hover:text-white"
-                      >
-                        Show all
-                      </button>
-                    )}
+                  <div className="flex items-end justify-between mb-3 gap-4">
+                    <div>
+                      <h2 className="text-2xl font-bold flex items-center gap-2">
+                        <Youtube className="h-6 w-6 text-red-400" /> Only on YouTube Music
+                      </h2>
+                      <p className="text-[13px] text-text-muted mt-0.5">Versions, covers and releases JioSaavn doesn&apos;t carry</p>
+                    </div>
+                    <button onClick={() => setTab("ytmusic")} className="text-xs font-semibold text-text-muted hover:text-white shrink-0">
+                      Show all
+                    </button>
                   </div>
-                  <div className="surface-card p-2">
-                    {all.songs.slice(0, 20).map((s, i) => (
-                      <SongRow
-                        key={s.id}
-                        song={s}
-                        index={i}
-                        queue={all.songs}
-                        showAlbum={false}
-                        playedFrom="search"
-                      />
+                  <div className="grid lg:grid-cols-2 gap-x-6 -mx-2">
+                    {ytmOnly.slice(0, 6).map((s, i) => (
+                      <SongRow key={s.id} song={s} index={i} queue={ytmOnly} showAlbum={false} hideIndex playedFrom="search" />
                     ))}
                   </div>
                 </section>
+              )}
+
+              {all.artists.length > 0 && (
+                <Rail title="Artists">
+                  {all.artists.slice(0, 12).map((a) => (
+                    <ArtistCard key={a.id} artist={a} />
+                  ))}
+                </Rail>
               )}
               {all.albums.length > 0 && (
-                <section>
-                  <h2 className="text-xl font-bold mb-3">Albums</h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                    {all.albums.slice(0, 12).map((a) => (
-                      <AlbumCard key={a.id} album={a} />
-                    ))}
-                  </div>
-                </section>
-              )}
-              {all.artists.length > 0 && (
-                <section>
-                  <h2 className="text-xl font-bold mb-3">Artists</h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                    {all.artists.slice(0, 12).map((a) => (
-                      <ArtistCard key={a.id} artist={a} />
-                    ))}
-                  </div>
-                </section>
+                <Rail title="Albums">
+                  {all.albums.slice(0, 12).map((a) => (
+                    <AlbumCard key={a.id} album={a} />
+                  ))}
+                </Rail>
               )}
               {all.playlists.length > 0 && (
-                <section>
-                  <h2 className="text-xl font-bold mb-3">Playlists</h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                    {all.playlists.slice(0, 12).map((p) => (
-                      <PlaylistCard key={p.id} playlist={p} />
-                    ))}
-                  </div>
-                </section>
+                <Rail title="Playlists">
+                  {all.playlists.slice(0, 12).map((p) => (
+                    <PlaylistCard key={p.id} playlist={p} />
+                  ))}
+                </Rail>
+              )}
+              {!all.topQuery && !all.songs.length && !all.albums.length && !all.artists.length && !ytmOnly.length && (
+                <EmptyResults q={q} />
               )}
             </div>
           )}
-          {allReq.error && <ErrorBox msg={allReq.error} />}
         </TabsContent>
 
         <TabsContent value="songs">
-          {songsReq.loading && <SkeletonGrid />}
-          {!songsReq.loading && songsReq.data && (
-            <div className="surface-card p-2">
+          {songsReq.loading && <ListSkeleton rows={10} />}
+          {songsReq.data && (
+            <div className="-mx-2">
               {songsReq.data.results.map((s, i) => (
-                <SongRow
-                  key={s.id}
-                  song={s}
-                  index={i}
-                  queue={songsReq.data!.results}
-                  playedFrom="search"
-                />
+                <SongRow key={s.id} song={s} index={i} queue={songsReq.data!.results} playedFrom="search" />
               ))}
             </div>
           )}
+          {songsReq.data?.results.length === 0 && <EmptyResults q={q} />}
+        </TabsContent>
+
+        <TabsContent value="ytmusic">
+          {ytmReq.data && !ytmReq.data.playable && <YtDlpNote />}
+          {ytmReq.loading && <ListSkeleton rows={10} />}
+          {ytmReq.data && (
+            <div className="-mx-2">
+              {ytmReq.data.results.map((s, i) => (
+                <SongRow key={s.id} song={s} index={i} queue={ytmReq.data!.results} playedFrom="search" />
+              ))}
+            </div>
+          )}
+          {ytmReq.data?.results.length === 0 && <EmptyResults q={q} />}
+          {ytmReq.error && <ErrorBox msg="YouTube Music didn't respond. Try again in a moment." />}
         </TabsContent>
 
         <TabsContent value="albums">
-          {albumsReq.loading && <SkeletonGrid />}
-          {!albumsReq.loading && albumsReq.data && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          {albumsReq.loading && <GridSkeleton />}
+          {albumsReq.data && (
+            <CardGrid>
               {albumsReq.data.results.map((a) => (
                 <AlbumCard key={a.id} album={a} />
               ))}
-            </div>
+            </CardGrid>
           )}
         </TabsContent>
 
         <TabsContent value="artists">
-          {artistsReq.loading && <SkeletonGrid />}
-          {!artistsReq.loading && artistsReq.data && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          {artistsReq.loading && <GridSkeleton round />}
+          {artistsReq.data && (
+            <CardGrid>
               {artistsReq.data.results.map((a) => (
                 <ArtistCard key={a.id} artist={a} />
               ))}
-            </div>
+            </CardGrid>
           )}
         </TabsContent>
 
         <TabsContent value="playlists">
-          {playlistsReq.loading && <SkeletonGrid />}
-          {!playlistsReq.loading && playlistsReq.data && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          {playlistsReq.loading && <GridSkeleton />}
+          {playlistsReq.data && (
+            <CardGrid>
               {playlistsReq.data.results.map((p) => (
                 <PlaylistCard key={p.id} playlist={p} />
               ))}
-            </div>
+            </CardGrid>
           )}
         </TabsContent>
 
         <TabsContent value="youtube">
-          <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 mb-4 text-xs text-emerald-200/90">
-            YouTube playback is powered by local <code className="px-1 py-0.5 rounded bg-black/30">yt-dlp</code>.
-            First play takes ~3-5 seconds (URL extraction); seeking and rebuffering are fast after that.
-          </div>
+          {ytReq.data && !ytReq.data.playable && <YtDlpNote />}
           {ytReq.loading && (
             <div className="surface-card p-8 text-center text-text-muted text-sm">
               <Youtube className="h-5 w-5 mx-auto mb-2" />
-              Searching YouTube&hellip; (this takes a couple seconds)
+              Searching YouTube&hellip; this one takes a couple of seconds.
             </div>
           )}
-          {!ytReq.loading && ytReq.data && ytReq.data.results.length > 0 && (
-            <div className="surface-card p-2">
+          {ytReq.data && ytReq.data.results.length > 0 && (
+            <div className="-mx-2">
               {ytReq.data.results.map((s, i) => (
-                <SongRow
-                  key={s.id}
-                  song={s}
-                  index={i}
-                  queue={ytReq.data!.results}
-                  playedFrom="search"
-                  showAlbum={false}
-                />
+                <SongRow key={s.id} song={s} index={i} queue={ytReq.data!.results} playedFrom="search" showAlbum={false} />
               ))}
             </div>
           )}
-          {!ytReq.loading && ytReq.data && ytReq.data.results.length === 0 && (
-            <div className="surface-card p-6 text-center text-text-muted text-sm">
-              No YouTube results.
-            </div>
-          )}
+          {ytReq.data?.results.length === 0 && <EmptyResults q={q} />}
           {ytReq.error && <ErrorBox msg={`YouTube: ${ytReq.error}`} />}
         </TabsContent>
       </Tabs>
@@ -325,22 +264,165 @@ export function SearchClient() {
   );
 }
 
-function SkeletonGrid() {
+/* ───────────────────────────── empty query ───────────────────────────── */
+
+const BROWSE = [
+  { label: "Bollywood Romance", q: "romantic hindi songs", from: "#ff5c9a", to: "#8b2a5a" },
+  { label: "Punjabi Hits", q: "punjabi hits", from: "#ffb35c", to: "#a3541c" },
+  { label: "Arijit Singh", q: "Arijit Singh", from: "#8b6cff", to: "#3a2a8f" },
+  { label: "Lo-fi & Chill", q: "lofi chill hindi", from: "#4fd1c5", to: "#1e5f6b" },
+  { label: "Party", q: "party songs", from: "#f6e05e", to: "#9b6b12" },
+  { label: "Workout", q: "workout songs", from: "#fc8181", to: "#8f2424" },
+  { label: "90s Bollywood", q: "90s bollywood", from: "#b794f4", to: "#553c9a" },
+  { label: "Indie India", q: "hindi indie", from: "#68d391", to: "#22603b" },
+  { label: "Devotional", q: "bhajan", from: "#f6ad55", to: "#9c4221" },
+  { label: "Sufi & Ghazal", q: "sufi songs", from: "#63b3ed", to: "#2a4f80" },
+  { label: "Tamil", q: "tamil hits", from: "#f687b3", to: "#8a2558" },
+  { label: "Telugu", q: "telugu hits", from: "#90cdf4", to: "#2c5f88" },
+];
+
+function BrowseHome() {
+  const hydrated = useHydrated();
+  const searchedSongs = useLibrary((s) => s.searchedSongs);
+  const removeSearchedSong = useLibrary((s) => s.removeSearchedSong);
+  const clearSearchedSongs = useLibrary((s) => s.clearSearchedSongs);
+
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-      {Array.from({ length: 12 }).map((_, i) => (
-        <div key={i} className="surface-card p-3">
-          <div className="aspect-square rounded-md bg-white/5 animate-pulse mb-3" />
-          <div className="h-3 rounded bg-white/5 animate-pulse mb-2" />
-          <div className="h-2.5 w-2/3 rounded bg-white/5 animate-pulse" />
+    <div className="animate-fade-in space-y-10">
+      {hydrated && searchedSongs.length > 0 && (
+        <section>
+          <div className="flex items-end justify-between mb-3">
+            <div>
+              <h2 className="text-2xl font-bold">Recent searches</h2>
+              <p className="text-[13px] text-text-muted mt-0.5">Songs you played from search</p>
+            </div>
+            <button onClick={clearSearchedSongs} className="text-xs font-semibold text-text-muted hover:text-white">
+              Clear all
+            </button>
+          </div>
+          <div className="grid lg:grid-cols-2 gap-x-6 -mx-2">
+            {searchedSongs.slice(0, 8).map((s, i) => (
+              <div key={s.id} className="group/recent relative">
+                <SongRow song={s} index={i} queue={searchedSongs} playedFrom="search" showAlbum={false} hideIndex />
+                <button
+                  onClick={() => removeSearchedSong(s.id)}
+                  className="absolute right-12 top-1/2 -translate-y-1/2 h-7 w-7 hidden group-hover/recent:grid place-items-center rounded-full text-text-dim hover:text-white hover:bg-white/10"
+                  aria-label={`Remove ${s.name} from recent searches`}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h2 className="text-2xl font-bold mb-4">Browse all</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+          {BROWSE.map((b) => (
+            <Link
+              key={b.label}
+              href={`/search?q=${encodeURIComponent(b.q)}`}
+              className="group relative aspect-[5/4] overflow-hidden rounded-2xl p-4 transition-transform duration-300 hover:scale-[1.02] active:scale-[0.98]"
+              style={{ background: `linear-gradient(135deg, ${b.from} 0%, ${b.to} 100%)` }}
+            >
+              <span className="relative z-10 font-display text-lg sm:text-xl font-extrabold leading-tight tracking-tight drop-shadow">
+                {b.label}
+              </span>
+              <span className="absolute -right-6 -bottom-6 h-24 w-24 rounded-2xl bg-white/20 rotate-[24deg] transition-transform duration-500 group-hover:rotate-[14deg] group-hover:scale-110" />
+              <span className="absolute -right-2 -bottom-10 h-20 w-20 rounded-full bg-black/15" />
+            </Link>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* ───────────────────────────── pieces ───────────────────────────── */
+
+function CardGrid({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6 gap-1 -mx-2.5">{children}</div>
+  );
+}
+
+function ListSkeleton({ rows }: { rows: number }) {
+  return (
+    <div className="space-y-1">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="flex items-center gap-3 py-2">
+          <div className="skeleton h-11 w-11 rounded-md" />
+          <div className="flex-1">
+            <div className="skeleton h-3.5 rounded mb-2" style={{ width: `${40 + ((i * 17) % 35)}%` }} />
+            <div className="skeleton h-3 rounded w-1/4" />
+          </div>
         </div>
       ))}
     </div>
   );
 }
 
+function GridSkeleton({ round = false }: { round?: boolean }) {
+  return (
+    <CardGrid>
+      {Array.from({ length: 10 }).map((_, i) => (
+        <div key={i} className="p-2.5">
+          <div className={round ? "skeleton aspect-square rounded-full" : "skeleton aspect-square rounded-xl"} />
+          <div className="skeleton h-3.5 rounded mt-3 w-4/5" />
+          <div className="skeleton h-3 rounded mt-2 w-3/5" />
+        </div>
+      ))}
+    </CardGrid>
+  );
+}
+
 function ErrorBox({ msg }: { msg: string }) {
   return <div className="surface-card p-6 text-center text-text-muted text-sm">{msg}</div>;
+}
+
+function EmptyResults({ q }: { q: string }) {
+  return (
+    <div className="py-16 text-center">
+      <h3 className="text-xl font-bold mb-1">No results for &ldquo;{q}&rdquo;</h3>
+      <p className="text-sm text-text-muted">Check the spelling, or try fewer or different words.</p>
+    </div>
+  );
+}
+
+function YtDlpNote() {
+  return (
+    <div className="flex gap-3 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 mb-4 text-[13px] text-amber-100/90">
+      <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-300" />
+      <p>
+        Songs that are also on JioSaavn play instantly. YouTube-only songs need the local{" "}
+        <code className="px-1 py-0.5 rounded bg-black/30">yt-dlp</code> binary — see the README to enable it.
+      </p>
+    </div>
+  );
+}
+
+function TopSongCard({ song, queue }: { song: Song; queue: Song[] }) {
+  const playSong = usePlayer((s) => s.playSong);
+  return (
+    <button
+      onClick={() => playSong(song, queue)}
+      className="group relative block w-full text-left rounded-2xl p-5 bg-white/[0.05] hover:bg-white/[0.09] transition-colors"
+    >
+      <Cover src={song.image} className="h-24 w-24 shadow-2xl mb-5" rounded="rounded-lg" />
+      <div className="text-3xl font-display font-extrabold tracking-tight line-clamp-2">{song.name}</div>
+      <div className="mt-2 flex items-center gap-2 text-sm text-text-muted">
+        <span className="truncate">{song.primaryArtists}</span>
+        <span className="shrink-0 rounded-full bg-black/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">
+          Song
+        </span>
+      </div>
+      <span className="absolute right-5 bottom-5 h-12 w-12 rounded-full bg-white text-black grid place-items-center btn-3d opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+        <Play className="h-5 w-5 fill-black ml-0.5" />
+      </span>
+    </button>
+  );
 }
 
 function TopResultCard({ top }: { top: NonNullable<SearchAllResults["topQuery"]> }) {
@@ -349,45 +431,35 @@ function TopResultCard({ top }: { top: NonNullable<SearchAllResults["topQuery"]>
   const [busy, setBusy] = React.useState(false);
 
   const handleClick = async () => {
-    if (top.type === "album") {
-      router.push(`/album/${top.id}`);
-    } else if (top.type === "artist") {
-      router.push(`/artist/${top.id}`);
-    } else if (top.type === "playlist") {
-      router.push(`/playlist/${top.id}`);
-    } else if (top.type === "song") {
-      // Fetch full song details, then play it. /album/[id] will smart-redirect if
-      // the user wanted the album, but the most useful action on a song top-result
-      // is to start playing it.
+    if (top.type === "album") router.push(`/album/${top.id}`);
+    else if (top.type === "artist") router.push(`/artist/${top.id}`);
+    else if (top.type === "playlist") router.push(`/playlist/${top.id}`);
+    else if (top.type === "song") {
       setBusy(true);
       try {
         const r = await fetch(`/api/song?id=${encodeURIComponent(top.id)}`);
-        if (r.ok) {
-          const song = (await r.json()) as Song;
-          playSong(song);
-        }
+        if (r.ok) playSong((await r.json()) as Song);
       } finally {
         setBusy(false);
       }
     }
   };
 
+  const round = top.type === "artist";
   return (
     <button
       onClick={handleClick}
       disabled={busy}
-      className="surface-card hover-lift block p-5 max-w-md group text-left w-full disabled:opacity-60"
+      className="group relative block w-full text-left rounded-2xl p-5 bg-white/[0.05] hover:bg-white/[0.09] transition-colors disabled:opacity-60"
     >
-      <div className="h-24 w-24 rounded-md overflow-hidden bg-white/4 mb-4">
-        {top.image && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={top.image} alt="" className="w-full h-full object-cover" />
-        )}
-      </div>
-      <div className="text-xl font-bold line-clamp-2">{top.name}</div>
-      <div className="text-xs uppercase tracking-wider text-text-muted mt-1">
+      <Cover src={top.image} className="h-24 w-24 shadow-2xl mb-5" rounded={round ? "rounded-full" : "rounded-lg"} />
+      <div className="text-3xl font-display font-extrabold tracking-tight line-clamp-2">{top.name}</div>
+      <span className="mt-2 inline-block rounded-full bg-black/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider">
         {busy ? "Loading…" : top.type}
-      </div>
+      </span>
+      <span className="absolute right-5 bottom-5 h-12 w-12 rounded-full bg-white text-black grid place-items-center btn-3d opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all">
+        <Play className="h-5 w-5 fill-black ml-0.5" />
+      </span>
     </button>
   );
 }
