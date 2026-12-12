@@ -1,23 +1,10 @@
-import { selfOrigin } from "@/lib/self-origin";
 import { notFound } from "next/navigation";
-import type { ArtistDetail } from "@/lib/types";
+import { loadArtist } from "@/lib/catalog";
 import { ArtistHeader } from "@/components/detail/artist-header";
 import { TrackList } from "@/components/detail/track-list";
 import { AlbumCard } from "@/components/cards/album-card";
 
 export const revalidate = 600;
-
-async function getArtist(id: string): Promise<ArtistDetail | null> {
-  try {
-    const res = await fetch(`${await selfOrigin()}/api/artist?id=${encodeURIComponent(id)}`, {
-      next: { revalidate: 600 },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as ArtistDetail;
-  } catch {
-    return null;
-  }
-}
 
 export default async function ArtistPage({
   params,
@@ -25,7 +12,7 @@ export default async function ArtistPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const artist = await getArtist(id);
+  const artist = await loadArtist(id).catch(() => null);
   if (!artist || !artist.id) notFound();
 
   return (

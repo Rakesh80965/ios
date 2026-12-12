@@ -61,28 +61,33 @@ src/lib/normalize.ts      Maps raw JioSaavn shapes → clean Song/Album/…
                             5 quality variants by swapping _<bitrate>.mp4
         │
         ▼
-src/app/api/*/route.ts    Thin proxies: /album /playlist /artist /song
-                          /lyrics /search /home /stream /ytmusic/search
-                          /ytmusic/suggest /youtube/* /match
-                          plus POST /recommend and /recommend/home
-                          - /album smart-redirects when the slug is
-                            actually a song slug (album/[id]/page.tsx)
-                          - /api/song falls back from song.getDetails
+src/lib/catalog.ts        Loaders shared by pages and routes: loadHome,
+                          loadAlbum, loadArtist, loadPlaylist, loadSong
+                          (null = JioSaavn has nothing for that id)
+                          - loadSong falls back from song.getDetails
                             to webapi.get?type=song when slug ≠ short id
+        │
+        ▼
+src/app/api/*/route.ts    Thin proxies for the browser: /album /playlist
+                          /artist /song /lyrics /search /home /stream
+                          /ytmusic/search /ytmusic/suggest /youtube/*
+                          /match plus POST /recommend and /recommend/home
                           - /api/stream is the audio proxy (see below)
         │
         ▼
-UI / Pages                Server components fetch via internal API routes
-                          (use next/headers to build `${proto}://${host}`).
+UI / Pages                Server components call the lib/catalog.ts
+                          loaders directly, never this app's own /api
+                          routes. The album page redirects when the slug
+                          is actually a song slug (album/[id]/page.tsx).
                           Client components in `components/**` consume
-                          Zustand stores.
+                          Zustand stores and fetch the /api routes.
 ```
 
 ### Critical gotchas
 
 **Slug vs numeric ID.** JioSaavn returns `id` as a numeric DB id (e.g. `"70263177"`), but every detail endpoint (`webapi.get?token=…`) expects the URL slug (e.g. `"ft4MGKjYem0_"`) found in `perma_url`. All normalizers use `pickId(raw)` to extract the slug. A `song.album.id` set to the numeric `more_info.album_id` is a bug — use `slugFromUrl(more.album_url)`.
 
-**Many "albums" are actually songs.** JioSaavn's "new releases" and autocomplete feeds mix `/album/<slug>` and `/song/<slug>` entries both labelled type="album". The home/search routes filter on `url.includes("/album/")`; the home route keeps the launch feed's `type: "song"` entries as `newSongs` (they are most of "new releases"). The album page additionally calls `/api/song?id=<slug>` as a fallback and `redirect()`s to the song's real album.
+**Many "albums" are actually songs.** JioSaavn's "new releases" and autocomplete feeds mix `/album/<slug>` and `/song/<slug>` entries both labelled type="album". The home/search routes filter on `url.includes("/album/")`; the home route keeps the launch feed's `type: "song"` entries as `newSongs` (they are most of "new releases"). The album page additionally calls `loadSong(<slug>)` as a fallback and `redirect()`s to the song's real album.
 
 **Encrypted media URLs.** `more_info.encrypted_media_url` decrypts with DES-ECB, key `"38346591"`, PKCS7 padding (see `decryptMediaUrl` in `lib/saavn.ts`). The decrypted URL ends in `_96.mp4`; `expandQualities()` swaps the suffix to produce 12/48/96/160/320 kbps variants pointing at the same CDN file at different bitrates.
 
@@ -100,7 +105,9 @@ Every "this song can't be played" path ends in `failSong()`. It skips to the nex
 
 **CDN connections hang now and then.** `lib/cdn-fetch.ts` (used by `/api/stream`) retries until response headers arrive (4s, 7s, 10s timeouts) and returns 502 when the CDN stays unreachable; the client abort signal is passed upstream.
 
-**Server components must not guess https.** Pages call their own `/api/*` routes through `selfOrigin()` (`lib/self-origin.ts`). It honours `x-forwarded-proto`; otherwise it uses http for localhost and private-network hosts, so the app works when opened from a phone at the LAN address (e.g. `http://192.168.x.x:3000`). The old `host.includes("localhost") ? "http" : "https"` check turned every album, artist and playlist page into a 404 there.
+**Pages must not fetch this app's own `/api/*` routes.** Server components call the loaders in `lib/catalog.ts`; the routes are thin wrappers around the same loaders for the browser. A server-side fetch to the app's own address broke twice: guessing https turned every album, artist and playlist page into a 404 when the app was opened from a phone at the LAN address, and on Vercel a deployment address behind Deployment Protection answers the server's request with a login page. Because Home no longer reads request headers it is static with `revalidate = 300` (ISR); it passes `null` to `HomeClient` when JioSaavn returned nothing, and the client then fetches `/api/home` itself.
+
+**Deployment (Vercel).** `vercel.json` pins functions to `bom1` (Mumbai; Hobby allows one region). Vercel installs with Bun because of `bun.lock`; no env vars. Vercel builds on Linux, so import paths must match file names case-exactly. `bin/yt-dlp` does not exist there, so `hasYtDlp()` is false and YouTube-only tracks are marked unplayable. `/api/stream` responses are streamed (no 4.5 MB cap), but a function lives at most 300s on Hobby, so a download the browser holds open longer than that is cut; how the player copes with such a cut has not been tested on a real deployment. In-process caches (`TtlCache`) are per function instance. On Hobby, a private repo's commits deploy only when their author is the GitHub account connected to the Vercel account ("commit author did not have contributing access" otherwise).
 
 **Quality fallback for codec issues.** When `audio.error.code === 4` (MEDIA_ERR_SRC_NOT_SUPPORTED), the engine retries the same song at the next-lower bitrate (320 → 160 → 96 → 48 → 12) before giving up. Some 320kbps JioSaavn tracks use codecs Chromium can't decode.
 

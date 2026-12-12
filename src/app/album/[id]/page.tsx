@@ -1,21 +1,10 @@
 import Link from "next/link";
-import { selfOrigin } from "@/lib/self-origin";
 import { notFound, redirect } from "next/navigation";
-import type { Album, Song } from "@/lib/types";
+import { loadAlbum, loadSong } from "@/lib/catalog";
 import { AlbumHeader } from "@/components/detail/album-header";
 import { TrackList } from "@/components/detail/track-list";
 
 export const revalidate = 600;
-
-async function apiGet<T>(path: string): Promise<T | null> {
-  try {
-    const res = await fetch(`${await selfOrigin()}${path}`, { next: { revalidate: 600 } });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
-}
 
 export default async function AlbumPage({
   params,
@@ -23,12 +12,12 @@ export default async function AlbumPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const album = await apiGet<Album>(`/api/album?id=${encodeURIComponent(id)}`);
+  const album = await loadAlbum(id).catch(() => null);
 
   // If JioSaavn returned an empty album, the slug might actually be a SONG slug.
   // Try fetching it as a song; if successful, redirect to that song's actual album.
   if (!album || !album.id) {
-    const song = await apiGet<Song>(`/api/song?id=${encodeURIComponent(id)}`);
+    const song = await loadSong(id).catch(() => null);
     if (song && song.album?.id && song.album.id !== id) {
       redirect(`/album/${song.album.id}`);
     }

@@ -101,18 +101,42 @@ JioSaavn playback is unaffected. The recommender also leaves YouTube-only
 tracks out of mixes until `yt-dlp` is present (it re-checks every few seconds,
 so no restart is needed).
 
-## Hosting notes
+## Deploying to Vercel
 
-This app is designed for **local / self-hosted use**:
+The repo deploys as it is, with no settings to change and no environment
+variables:
 
-- On **Vercel and other serverless platforms**, `yt-dlp` will not work
-  (serverless functions can't run binaries). YouTube playback will return 502
-  in production deployments; everything else (JioSaavn search/playback, the
-  full UI, library, autoplay, lyrics) still works.
-- JioSaavn may rate-limit data-center IPs. Local IPs are unaffected.
+1. Push the code to GitHub.
+2. On [vercel.com](https://vercel.com), choose **Add New → Project** and import
+   the repository. Leave every setting at its default (Vercel recognises
+   Next.js, and installs with Bun because of `bun.lock`), then press **Deploy**.
+3. From then on, every `git push` to `main` deploys again by itself.
 
-For full functionality: run `bun run build && bun run start` on your own
-machine.
+What the repo already does for it:
+
+- `vercel.json` runs the server code in Mumbai (`bom1`), next to JioSaavn's
+  servers. The free (Hobby) plan allows one region; change it there if your
+  listeners are elsewhere.
+- Pages read JioSaavn directly (`src/lib/catalog.ts`) instead of calling the
+  app's own `/api` routes, so they also work on the login-protected preview
+  addresses Vercel creates for each deployment.
+- Home is served from cache and rebuilt in the background at most every
+  5 minutes.
+
+What is different from running it on your own machine:
+
+- **YouTube-only tracks can't play.** `yt-dlp` can't run inside a serverless
+  function. The YouTube search tabs say so, such a track is skipped if you
+  play it, and mixes leave them out; tracks that also exist on JioSaavn play
+  as usual.
+- **JioSaavn may rate-limit or block data-center addresses.** If Home is empty
+  or songs fail on the deployed site but work locally, that is the likely
+  cause.
+- **Audio counts against the plan's data transfer**, because every song is
+  streamed through `/api/stream` (about 10 MB for a 4-minute song at 320 kbps).
+
+For everything, including YouTube-only tracks, run `bun run build && bun run
+start` on your own machine.
 
 ## Architecture
 

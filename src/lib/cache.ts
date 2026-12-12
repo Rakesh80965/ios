@@ -3,8 +3,9 @@
  *
  * Next's data cache only covers GET `fetch` calls made during a render, which
  * doesn't help for InnerTube (POST) or for derived values like "which JioSaavn
- * song is this YouTube Music track". This app is single-process and local, so a
- * bounded Map is all we need.
+ * song is this YouTube Music track". A bounded Map per server process is all we
+ * need; on a serverless host each instance keeps its own copy, which only costs
+ * a few repeated lookups.
  */
 interface Entry<T> {
   value: T;
