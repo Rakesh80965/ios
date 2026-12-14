@@ -26,6 +26,7 @@ import { useTasteSource } from "@/lib/use-library-snapshot";
 import { buildProfile, topArtists } from "@/lib/taste";
 import type { Song } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PlaylistNameDialog } from "@/components/playlist-name-dialog";
 
 const TABS = ["liked", "playlists", "recent", "taste"] as const;
 type Tab = (typeof TABS)[number];
@@ -40,6 +41,7 @@ export function LibraryClient() {
   const [tab, setTab] = React.useState<Tab>(
     fromUrl && TABS.includes(fromUrl) ? fromUrl : playlistId ? "playlists" : "liked",
   );
+  const [createPlaylistOpen, setCreatePlaylistOpen] = React.useState(false);
   // Follow ?tab= when a link (e.g. "back to Library") changes it.
   React.useEffect(() => {
     if (fromUrl && TABS.includes(fromUrl)) setTab(fromUrl);
@@ -60,19 +62,16 @@ export function LibraryClient() {
   if (!hydrated) return <LibrarySkeleton />;
   if (selectedPlaylist) return <LocalPlaylistView playlist={selectedPlaylist} />;
 
-  const newPlaylist = () => {
-    const name = window.prompt("Playlist name?");
-    if (name && name.trim()) {
-      const p = useLibrary.getState().createPlaylist(name.trim());
-      router.push(`/library?playlist=${p.id}`);
-    }
+  const createPlaylist = (name: string) => {
+    const playlist = useLibrary.getState().createPlaylist(name);
+    router.push(`/library?playlist=${playlist.id}`);
   };
 
   return (
     <div className="animate-fade-in pt-2">
       <div className="flex items-center justify-between gap-4 mb-5">
         <h1 className="font-display text-[32px] sm:text-[40px] font-extrabold tracking-tight">Your Library</h1>
-        <Button variant="subtle" onClick={newPlaylist}>
+        <Button variant="subtle" onClick={() => setCreatePlaylistOpen(true)}>
           <Plus className="h-4 w-4" /> New playlist
         </Button>
       </div>
@@ -125,7 +124,7 @@ export function LibraryClient() {
         <TabsContent value="playlists">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             <button
-              onClick={newPlaylist}
+              onClick={() => setCreatePlaylistOpen(true)}
               className="group aspect-[4/5] rounded-2xl border-2 border-dashed border-white/12 hover:border-white/30 grid place-items-center text-text-muted hover:text-white transition-colors"
             >
               <span className="text-center">
@@ -165,6 +164,11 @@ export function LibraryClient() {
           <TasteTab />
         </TabsContent>
       </Tabs>
+      <PlaylistNameDialog
+        open={createPlaylistOpen}
+        onOpenChange={setCreatePlaylistOpen}
+        onCreate={createPlaylist}
+      />
     </div>
   );
 }

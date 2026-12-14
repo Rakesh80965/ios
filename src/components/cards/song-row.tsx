@@ -4,12 +4,11 @@ import Link from "next/link";
 import { MoreHorizontal, Pause, Play, Sparkles } from "lucide-react";
 import { LikeButton } from "@/components/like-button";
 import { ShareDialog } from "@/components/share-dialog";
-import { SongMenuItems, isFromControl, usePlaySong } from "@/components/song-actions";
+import { SongActionsMenu, isFromControl, usePlaySong } from "@/components/song-actions";
 import { SourceBadge } from "@/components/source-badge";
 import { Cover } from "@/components/ui/cover";
 import type { Song } from "@/lib/types";
 import { cn, formatTime } from "@/lib/utils";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 export interface SongRowProps {
   song: Song;
@@ -148,19 +147,19 @@ export function SongRow({
         </span>
       </div>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+      <SongActionsMenu
+        song={song}
+        onShare={() => setShareOpen(true)}
+        contentClassName="min-w-[220px]"
+        trigger={
           <button
             className="h-8 w-8 grid place-items-center rounded-full text-text-muted hover:text-white hover:bg-white/10 sm:opacity-0 sm:group-hover:opacity-100 data-[state=open]:opacity-100 transition-opacity"
             aria-label={`More options for ${song.name}`}
           >
             <MoreHorizontal className="h-[18px] w-[18px]" />
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-[220px]">
-          <SongMenuItems song={song} onShare={() => setShareOpen(true)} />
-        </DropdownMenuContent>
-      </DropdownMenu>
+        }
+      />
 
       <ShareDialog song={song} open={shareOpen} onOpenChange={setShareOpen} />
     </div>

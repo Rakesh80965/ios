@@ -3,9 +3,8 @@ import * as React from "react";
 import { MoreHorizontal, Pause, Play } from "lucide-react";
 import type { Song } from "@/lib/types";
 import { Cover } from "@/components/ui/cover";
-import { SongMenuItems, isFromControl, usePlaySong } from "@/components/song-actions";
+import { SongActionsMenu, isFromControl, usePlaySong } from "@/components/song-actions";
 import { ShareDialog } from "@/components/share-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 /** Square song tile for horizontal rails. Plays within `queue` on click. */
@@ -53,19 +52,19 @@ export function SongCard({
           {isPlaying ? <Pause className="h-5 w-5 fill-black" /> : <Play className="h-5 w-5 fill-black ml-0.5" />}
         </button>
         <div className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          <SongActionsMenu
+            song={song}
+            onShare={() => setShareOpen(true)}
+            contentClassName="min-w-[220px]"
+            trigger={
               <button
                 className="h-8 w-8 grid place-items-center rounded-full bg-black/55 backdrop-blur text-white hover:bg-black/75"
                 aria-label={`More options for ${song.name}`}
               >
                 <MoreHorizontal className="h-4 w-4" />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[220px]">
-              <SongMenuItems song={song} onShare={() => setShareOpen(true)} />
-            </DropdownMenuContent>
-          </DropdownMenu>
+            }
+          />
         </div>
       </div>
       <div className="mt-2.5 px-0.5">

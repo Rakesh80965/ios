@@ -9,6 +9,7 @@ import { selectCurrent, usePlayer } from "@/store/player";
 import { ProfileMenu } from "@/components/shell/profile-menu";
 import { Brand } from "@/components/shell/brand";
 import { Mosaic } from "@/components/ui/cover";
+import { PlaylistNameDialog } from "@/components/playlist-name-dialog";
 
 const NAV = [
   { href: "/", label: "Home", icon: Home },
@@ -73,6 +74,7 @@ function PlaylistList() {
   const playlists = useLibrary((s) => s.playlists);
   const likedCount = useLibrary((s) => s.likedOrder.length);
   const createPlaylist = useLibrary((s) => s.createPlaylist);
+  const [createPlaylistOpen, setCreatePlaylistOpen] = React.useState(false);
   const current = usePlayer(selectCurrent);
   const playingIds = React.useMemo(() => new Set(current ? [current.id] : []), [current]);
 
@@ -86,10 +88,7 @@ function PlaylistList() {
           Your collection
         </span>
         <button
-          onClick={() => {
-            const name = window.prompt("Playlist name?");
-            if (name && name.trim()) createPlaylist(name.trim());
-          }}
+          onClick={() => setCreatePlaylistOpen(true)}
           className="h-7 w-7 grid place-items-center rounded-full text-text-muted hover:text-white hover:bg-white/8 transition-colors"
           aria-label="New playlist"
           title="New playlist"
@@ -150,6 +149,13 @@ function PlaylistList() {
           })
         )}
       </div>
+      <PlaylistNameDialog
+        open={createPlaylistOpen}
+        onOpenChange={setCreatePlaylistOpen}
+        onCreate={(name) => {
+          createPlaylist(name);
+        }}
+      />
     </>
   );
 }

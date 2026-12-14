@@ -6,9 +6,8 @@ import { Dialog, DialogContent, DialogOverlay, DialogPortal, DialogTitle } from 
 import { selectCurrent, usePlayer } from "@/store/player";
 import { LikeButton } from "@/components/like-button";
 import { ShareButton, ShareDialog } from "@/components/share-dialog";
-import { SongMenuItems, dislikeSong } from "@/components/song-actions";
+import { SongActionsMenu, dislikeSong } from "@/components/song-actions";
 import { Cover } from "@/components/ui/cover";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SourceBadge } from "@/components/source-badge";
 import { SeekBar, TransportControls, VolumeControl } from "./controls";
 import { LyricsPanel } from "./lyrics-panel";
@@ -163,19 +162,19 @@ function Header({ song, onClose }: { song: Song; onClose: () => void }) {
         )}
       </div>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
+      <SongActionsMenu
+        song={song}
+        onShare={() => setShareOpen(true)}
+        contentClassName="w-60"
+        trigger={
           <button
             className="h-10 w-10 grid place-items-center rounded-full hover:bg-white/10 text-white shrink-0"
             aria-label="More options"
           >
             <MoreHorizontal className="h-5 w-5" />
           </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
-          <SongMenuItems song={song} onShare={() => setShareOpen(true)} />
-        </DropdownMenuContent>
-      </DropdownMenu>
+        }
+      />
       <ShareDialog song={song} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
   );

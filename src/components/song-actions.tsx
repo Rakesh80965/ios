@@ -16,12 +16,16 @@ import type { Song } from "@/lib/types";
 import { selectCurrent, usePlayer } from "@/store/player";
 import { useLibrary } from "@/store/library";
 import { toast } from "@/store/toast";
+import { PlaylistNameDialog } from "@/components/playlist-name-dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
 /**
@@ -65,11 +69,63 @@ export function dislikeSong(song: Song) {
   });
 }
 
+export function SongActionsMenu({
+  song,
+  trigger,
+  onShare,
+  contentClassName,
+}: {
+  song: Song;
+  trigger: React.ReactElement;
+  onShare?: () => void;
+  contentClassName?: string;
+}) {
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [createPlaylistOpen, setCreatePlaylistOpen] = React.useState(false);
+
+  const createPlaylist = (name: string) => {
+    const playlist = useLibrary.getState().createPlaylist(name);
+    useLibrary.getState().addSongToPlaylist(playlist.id, song);
+    toast(`Added to ${playlist.name}`);
+  };
+
+  return (
+    <>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className={contentClassName}>
+          <SongMenuItems
+            song={song}
+            onShare={onShare}
+            onCreatePlaylist={() => {
+              setMenuOpen(false);
+              setCreatePlaylistOpen(true);
+            }}
+          />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <PlaylistNameDialog
+        open={createPlaylistOpen}
+        onOpenChange={setCreatePlaylistOpen}
+        onCreate={createPlaylist}
+      />
+    </>
+  );
+}
+
 /**
  * Menu items shared by every song context menu (rows, cards, the full player).
  * Render inside a <DropdownMenuContent>.
  */
-export function SongMenuItems({ song, onShare }: { song: Song; onShare?: () => void }) {
+function SongMenuItems({
+  song,
+  onShare,
+  onCreatePlaylist,
+}: {
+  song: Song;
+  onShare?: () => void;
+  onCreatePlaylist: () => void;
+}) {
   const liked = useLibrary((s) => !!s.liked[song.id]);
   const playlists = useLibrary((s) => s.playlists);
 
@@ -114,18 +170,13 @@ export function SongMenuItems({ song, onShare }: { song: Song; onShare?: () => v
           <ListPlus className="h-4 w-4" /> Add to playlist
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="max-h-72 overflow-y-auto">
-          <DropdownMenuItem
-            onClick={() => {
-              const name = window.prompt("Playlist name?");
-              if (name && name.trim()) {
-                const p = useLibrary.getState().createPlaylist(name.trim());
-                addToPlaylist(p.id, p.name);
-              }
-            }}
-          >
-            + New playlist
-          </DropdownMenuItem>
+          {playlists.length === 0 && (
+            <DropdownMenuItem disabled>No playlists yet</DropdownMenuItem>
+          )}
           {playlists.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuItem onSelect={onCreatePlaylist}>
+            <ListPlus className="h-4 w-4" /> Create new playlist
+          </DropdownMenuItem>
           {playlists.map((p) => (
             <DropdownMenuItem key={p.id} onClick={() => addToPlaylist(p.id, p.name)}>
               {p.name}
