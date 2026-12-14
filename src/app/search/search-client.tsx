@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Play, Youtube, Info, X } from "lucide-react";
+import { Play, Youtube, X } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlbumCard } from "@/components/cards/album-card";
 import { PlaylistCard } from "@/components/cards/playlist-card";
@@ -195,7 +195,6 @@ export function SearchClient() {
         </TabsContent>
 
         <TabsContent value="ytmusic">
-          {ytmReq.data && !ytmReq.data.playable && <YtDlpNote />}
           {ytmReq.loading && <ListSkeleton rows={10} />}
           {ytmReq.data && (
             <div className="-mx-2">
@@ -242,7 +241,6 @@ export function SearchClient() {
         </TabsContent>
 
         <TabsContent value="youtube">
-          {ytReq.data && !ytReq.data.playable && <YtDlpNote />}
           {ytReq.loading && (
             <div className="surface-card p-8 text-center text-text-muted text-sm">
               <Youtube className="h-5 w-5 mx-auto mb-2" />
@@ -387,18 +385,6 @@ function EmptyResults({ q }: { q: string }) {
     <div className="py-16 text-center">
       <h3 className="text-xl font-bold mb-1">No results for &ldquo;{q}&rdquo;</h3>
       <p className="text-sm text-text-muted">Check the spelling, or try fewer or different words.</p>
-    </div>
-  );
-}
-
-function YtDlpNote() {
-  return (
-    <div className="flex gap-3 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 mb-4 text-[13px] text-amber-100/90">
-      <Info className="h-4 w-4 mt-0.5 shrink-0 text-amber-300" />
-      <p>
-        Songs that are also on JioSaavn play instantly. YouTube-only songs need the local{" "}
-        <code className="px-1 py-0.5 rounded bg-black/30">yt-dlp</code> binary — see the README to enable it.
-      </p>
     </div>
   );
 }
