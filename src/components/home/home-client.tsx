@@ -17,8 +17,7 @@ import { PlaylistCard } from "@/components/cards/playlist-card";
 import { cn } from "@/lib/utils";
 
 const LANGUAGES = [
-  "hindi", "english", "punjabi", "tamil", "telugu", "kannada",
-  "malayalam", "marathi", "bengali", "gujarati", "bhojpuri", "haryanvi",
+  "hindi", "english", "punjabi", "tamil", "telugu"
 ];
 const DEFAULT_LANGS = "hindi,english";
 

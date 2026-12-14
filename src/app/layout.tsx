@@ -26,9 +26,8 @@ const devanagari = Noto_Sans_Devanagari({
 });
 
 export const metadata: Metadata = {
-  title: "सारा सॉन्ग्स — Sara Songs",
-  description:
-    "सारा सॉन्ग्स — हिंदी, इंग्लिश, पंजाबी और बहुत कुछ। A music player that learns what you like, powered by JioSaavn and YouTube Music.",
+  title: "IOS-ong",
+  description: "IOS-ong — your personal music player.",
 };
 
 export const viewport: Viewport = {
