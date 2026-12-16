@@ -2,6 +2,7 @@
 import * as React from "react";
 import { selectCurrent, usePlayer } from "@/store/player";
 import { useLibrary, type ListenOutcome } from "@/store/library";
+import { useHydrated } from "@/components/providers";
 import { toast } from "@/store/toast";
 import type { Song } from "@/lib/types";
 import { plog, timeoutSignal } from "@/lib/player-log";
@@ -92,6 +93,9 @@ async function findSaavnTwin(song: Song): Promise<Song | null> {
 }
 
 export function AudioEngine() {
+  const hydrated = useHydrated();
+  const preferredLanguages = useLibrary((s) => s.languages);
+  const preferredLanguageKey = preferredLanguages.join(",");
   const audioRef = React.useRef<HTMLAudioElement>(null);
   const current = usePlayer(selectCurrent);
   const queueLength = usePlayer((s) => s.queue.length);
@@ -105,6 +109,12 @@ export function AudioEngine() {
   const setCurrentTime = usePlayer((s) => s.setCurrentTime);
   const setDuration = usePlayer((s) => s.setDuration);
   const next = usePlayer((s) => s.next);
+
+  React.useEffect(() => {
+    if (hydrated) {
+      usePlayer.getState().filterSuggestions(preferredLanguageKey.split(","));
+    }
+  }, [hydrated, preferredLanguageKey]);
 
   const qualityIdxRef = React.useRef(0);
   const lastIdRef = React.useRef<string>("");

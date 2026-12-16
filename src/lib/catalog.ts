@@ -64,6 +64,7 @@ function uniqueBy<T>(items: T[], key: (item: T) => string): T[] {
  * /api/recommend/home). Trending is fetched per language and interleaved.
  */
 export async function loadHome(langs: string[] = DEFAULT_HOME_LANGS): Promise<HomeData> {
+  const allowedLanguages = new Set(langs.map((language) => language.toLowerCase()));
   const [songLists, albumLists, chartsRaw, launch] = await Promise.all([
     Promise.all(langs.map((l) => saavn.trending("song", l))),
     Promise.all(langs.map((l) => saavn.trending("album", l))),
@@ -77,11 +78,17 @@ export async function loadHome(langs: string[] = DEFAULT_HOME_LANGS): Promise<Ho
   const isPlaylist = (p: Playlist) =>
     !!p.id && !!p.name && (!p.url || p.url.includes("/featured/") || p.url.includes("/playlist/"));
   const isSong = (s: Song) => !!s.id && !!s.name && s.downloadUrls.length > 0;
+  const matchesLanguage = (s: { language?: string }) =>
+    !!s.language && allowedLanguages.has(s.language.toLowerCase());
   const ofType = (list: unknown, type: string): Raw[] =>
     (Array.isArray(list) ? (list as Raw[]) : []).filter((x) => x?.type === type);
 
   const trendingSongs = uniqueBy(
-    interleave(songLists.map((l) => ofType(l, "song").map(normalizeSong).filter(isSong))),
+    interleave(
+      songLists.map((l) =>
+        ofType(l, "song").map(normalizeSong).filter((song) => isSong(song) && matchesLanguage(song)),
+      ),
+    ),
     (s) => songKey(s.name),
   ).slice(0, 30);
 
@@ -109,7 +116,7 @@ export async function loadHome(langs: string[] = DEFAULT_HOME_LANGS): Promise<Ho
   const newSongs = uniqueBy(
     ofType(launch?.new_albums, "song")
       .map(normalizeSong)
-      .filter((s) => !!s.id && !!s.name),
+      .filter((s) => !!s.id && !!s.name && matchesLanguage(s)),
     (s) => songKey(s.name),
   ).slice(0, 18);
 

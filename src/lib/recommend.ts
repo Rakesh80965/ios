@@ -162,13 +162,16 @@ class Pool {
 
     twin.bySeed.set(seedIdx, (twin.bySeed.get(seedIdx) ?? 0) + gain);
     twin.sources.add(hit.source);
+    const language = twin.song.language || hit.song.language;
     // Keep the JioSaavn copy as the face of the group (it plays without
     // yt-dlp) but hold on to the YouTube id either way.
     const youtubeId = twin.song.youtubeId ?? hit.song.youtubeId;
     if (twin.song.source !== "jiosaavn" && hit.song.source === "jiosaavn") {
-      twin.song = { ...hit.song, youtubeId };
+      twin.song = { ...hit.song, youtubeId, language: hit.song.language || language };
     } else if (youtubeId && !twin.song.youtubeId) {
-      twin.song = { ...twin.song, youtubeId };
+      twin.song = { ...twin.song, youtubeId, language };
+    } else if (!twin.song.language && language) {
+      twin.song = { ...twin.song, language };
     }
   }
 
@@ -368,6 +371,7 @@ async function collect(
   taken: Set<string>,
   resolver: Resolver,
   annotate: (c: Candidate) => string | undefined,
+  preferredLanguages?: ReadonlySet<string>,
 ): Promise<Song[]> {
   const out: Song[] = [];
   for (let from = 0; from < ranked.length && out.length < limit; from += limit) {
@@ -378,6 +382,10 @@ async function collect(
     for (let i = 0; i < window.length && out.length < limit; i++) {
       const song = songs[i];
       if (!song || taken.has(song.id)) continue;
+      if (
+        preferredLanguages &&
+        (!song.language || !preferredLanguages.has(song.language.toLowerCase()))
+      ) continue;
       taken.add(song.id);
       taken.add(`k:${window[i].key}`);
       out.push({ ...song, reason: annotate(window[i]) });
@@ -425,8 +433,7 @@ async function buildPool(seeds: SeedInput[], req: RecRequest): Promise<Candidate
     if (excludeIds.has(c.song.id) || excludeKeys.has(c.key)) return false;
     if (
       preferredLanguages.size > 0 &&
-      c.song.language &&
-      !preferredLanguages.has(c.song.language.toLowerCase())
+      (!c.song.language || !preferredLanguages.has(c.song.language.toLowerCase()))
     ) return false;
     const d = c.song.duration;
     // Under ~100s is almost always a teaser or a "1 min mix" cut.
@@ -452,6 +459,9 @@ export async function recommend(req: RecRequest): Promise<Song[]> {
   if (!seeds.length) return [];
 
   const pool = await buildPool(seeds, req);
+  const preferredLanguages = req.preferredLanguages?.length
+    ? new Set(req.preferredLanguages)
+    : undefined;
   const ctx: ScoreContext = {
     seeds,
     profile: req.profile,
@@ -470,7 +480,7 @@ export async function recommend(req: RecRequest): Promise<Song[]> {
     return mode === "radio"
       ? `Like ${shortTitle(seed.name)}`
       : `Because you played ${shortTitle(seed.name)}`;
-  });
+  }, preferredLanguages);
 }
 
 /**
@@ -484,6 +494,9 @@ export async function recommendHome(req: RecRequest): Promise<RecSection[]> {
 
   const pool = await buildPool(seeds, req);
   if (!pool.length) return [];
+  const preferredLanguages = req.preferredLanguages?.length
+    ? new Set(req.preferredLanguages)
+    : undefined;
 
   const shares = seedShares(seeds);
   const rank = (ctx: ScoreContext, balanced: boolean) =>
@@ -516,7 +529,7 @@ export async function recommendHome(req: RecRequest): Promise<RecSection[]> {
   const mix = await collect(mixRanked, 20, taken, resolver, (c) => {
     const seed = topSeedOf(c, seeds);
     return seed ? `Because you played ${shortTitle(seed.name)}` : undefined;
-  });
+  }, preferredLanguages);
   if (mix.length >= 4) {
     sections.push({
       id: "mix",
@@ -529,7 +542,14 @@ export async function recommendHome(req: RecRequest): Promise<RecSection[]> {
 
   for (let i = 0; i < strongest.length; i++) {
     const { seed } = strongest[i];
-    const songs = await collect(becauseRanked[i], 12, taken, resolver, () => undefined);
+    const songs = await collect(
+      becauseRanked[i],
+      12,
+      taken,
+      resolver,
+      () => undefined,
+      preferredLanguages,
+    );
     if (songs.length >= 5) {
       sections.push({
         id: `because-${seed.id}`,
@@ -545,7 +565,7 @@ export async function recommendHome(req: RecRequest): Promise<RecSection[]> {
     const seed = topSeedOf(c, seeds);
     const artist = seed ? splitArtists(seed.primaryArtists)[0] : undefined;
     return artist ? `Fans of ${titleCase(artist)} play this` : undefined;
-  });
+  }, preferredLanguages);
   if (discover.length >= 5) {
     sections.push({
       id: "discover",

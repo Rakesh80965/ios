@@ -21,7 +21,7 @@ interface Cached {
   at: number;
   sections: RecSection[];
 }
-const CACHE_KEY = "home-recs-v1";
+const CACHE_KEY = "home-recs-v2";
 const MAX_AGE = 30 * 60 * 1000;
 
 function readCache(): Cached | null {
@@ -87,7 +87,15 @@ export function ForYou() {
         });
         const data = r.ok ? ((await r.json()) as RecHomeResponse) : null;
         if (id !== reqId.current) return;
-        const next = data?.sections ?? [];
+        const allowedLanguages = new Set(lib.languages.map((language) => language.toLowerCase()));
+        const next = (data?.sections ?? [])
+          .map((section) => ({
+            ...section,
+            songs: section.songs.filter(
+              (song) => song.language && allowedLanguages.has(song.language.toLowerCase()),
+            ),
+          }))
+          .filter((section) => section.songs.length >= (section.kind === "mix" ? 4 : 5));
         setSections(next);
         if (next.length) writeCache({ key, at: Date.now(), sections: next });
       } catch {
@@ -103,15 +111,23 @@ export function ForYou() {
     if (hydrated) void load(false);
   }, [hydrated, load]);
 
+  const allowedLanguages = new Set(languages.map((language) => language.toLowerCase()));
+  const visibleSections = sections?.map((section) => ({
+    ...section,
+    songs: section.songs.filter(
+      (song) => song.language && allowedLanguages.has(song.language.toLowerCase()),
+    ),
+  })).filter((section) => section.songs.length >= (section.kind === "mix" ? 4 : 5));
+
   if (!hydrated || (sections === null && hasSeeds)) {
     return <ForYouSkeleton />;
   }
   if (!hasSeeds) return <Onboarding />;
-  if (!sections?.length) {
+  if (!visibleSections?.length) {
     return loading ? <ForYouSkeleton /> : null;
   }
 
-  const [first, ...rest] = sections;
+  const [first, ...rest] = visibleSections;
   const refresh = (
     <button
       onClick={() => void load(true)}

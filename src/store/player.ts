@@ -63,6 +63,8 @@ interface PlayerState {
   startRadio: (song: Song) => void;
   /** Drop the upcoming autoplay suggestions and fetch a fresh set. */
   refreshSuggestions: () => void;
+  /** Remove saved suggestions outside the listener's selected languages. */
+  filterSuggestions: (preferredLanguages: string[]) => void;
   addToQueue: (song: Song) => void;
   playNext: (song: Song) => void;
   removeFromQueue: (queueIndex: number) => void;
@@ -228,10 +230,11 @@ export const usePlayer = create<PlayerState>()(
         set({ loadingSuggestions: true });
         try {
           const lib = useLibrary.getState();
+          const preferredLanguages = [...lib.languages];
           const body: RecRequest = {
             seeds: pickRadioSeeds(lib, current),
             profile: buildProfile(lib),
-            preferredLanguages: lib.languages,
+            preferredLanguages,
             // Nothing already queued, recently heard or disliked.
             ...exclusions(lib, queue),
             mode: "radio",
@@ -245,9 +248,21 @@ export const usePlayer = create<PlayerState>()(
           if (!r.ok) throw new Error("recommend failed");
           const { results } = (await r.json()) as { results: Song[] };
 
+          if (useLibrary.getState().languages.join(",") !== preferredLanguages.join(",")) {
+            set({ loadingSuggestions: false });
+            void get().loadSuggestionsAndAppend(pendingAdvance ? { advance: true } : undefined);
+            return;
+          }
+
           const cur = get();
           const queued = new Set(cur.queue.map((s) => s.id));
-          const fresh = (Array.isArray(results) ? results : []).filter((s) => !queued.has(s.id));
+          const allowed = new Set(preferredLanguages.map((language) => language.toLowerCase()));
+          const fresh = (Array.isArray(results) ? results : []).filter(
+            (song) =>
+              !queued.has(song.id) &&
+              song.language &&
+              allowed.has(song.language.toLowerCase()),
+          );
           if (fresh.length === 0) {
             stop();
             return;
@@ -295,6 +310,31 @@ export const usePlayer = create<PlayerState>()(
           suggestedIds: nextSuggested,
         });
         void get().loadSuggestionsAndAppend();
+      },
+
+      filterSuggestions: (preferredLanguages) => {
+        const { queue, originalQueue, index, suggestedIds, autoplay } = get();
+        const allowed = new Set(preferredLanguages.map((language) => language.toLowerCase()));
+        const dropped = new Set(
+          queue
+            .filter(
+              (song, i) =>
+                i > index &&
+                suggestedIds[song.id] &&
+                (!song.language || !allowed.has(song.language.toLowerCase())),
+            )
+            .map((song) => song.id),
+        );
+        if (!dropped.size) return;
+
+        const nextSuggested = { ...suggestedIds };
+        for (const id of dropped) delete nextSuggested[id];
+        set({
+          queue: queue.filter((song) => !dropped.has(song.id)),
+          originalQueue: originalQueue.filter((song) => !dropped.has(song.id)),
+          suggestedIds: nextSuggested,
+        });
+        if (autoplay && get().queue[get().index]) void get().loadSuggestionsAndAppend();
       },
 
       addToQueue: (song) => set({ queue: [...get().queue, song], originalQueue: [...get().originalQueue, song] }),
