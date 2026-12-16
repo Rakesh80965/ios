@@ -23,21 +23,30 @@ function useFetchJson<T>(url: string) {
   React.useEffect(() => {
     if (!url) {
       setData(null);
+      setLoading(false);
+      setError(null);
       return;
     }
     const ctrl = new AbortController();
+    let active = true;
     setLoading(true);
     setError(null);
+    setData(null);
     fetch(url, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((d: T) => setData(d))
+      .then((d: T) => {
+        if (active) setData(d);
+      })
       .catch((e: Error) => {
-        if (e.name !== "AbortError") setError(e.message);
+        if (active && e.name !== "AbortError") setError(e.message);
       })
       .finally(() => {
-        if (!ctrl.signal.aborted) setLoading(false);
+        if (active) setLoading(false);
       });
-    return () => ctrl.abort();
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
   }, [url]);
   return { data, loading, error };
 }

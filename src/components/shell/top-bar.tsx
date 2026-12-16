@@ -18,6 +18,9 @@ export function TopBar() {
   const isSearch = pathname.startsWith("/search");
   const [q, setQ] = React.useState("");
   const [scrolled, setScrolled] = React.useState(false);
+  const syncQuery = React.useCallback(() => {
+    setQ(new URLSearchParams(window.location.search).get("q") ?? "");
+  }, []);
 
   // Frost the bar once the main panel scrolls.
   React.useEffect(() => {
@@ -34,11 +37,14 @@ export function TopBar() {
     document.getElementById("main-scroll")?.scrollTo({ top: 0 });
   }, [pathname]);
 
-  // Sync the query from the URL when arriving on /search.
+  // Keep the search box in sync with route and browser-history navigation.
   React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setQ(params.get("q") ?? "");
-  }, [pathname]);
+    syncQuery();
+  }, [pathname, syncQuery]);
+  React.useEffect(() => {
+    window.addEventListener("popstate", syncQuery);
+    return () => window.removeEventListener("popstate", syncQuery);
+  }, [syncQuery]);
 
   // Live results while typing on the search page.
   React.useEffect(() => {
