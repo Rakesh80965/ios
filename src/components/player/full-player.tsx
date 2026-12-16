@@ -93,7 +93,7 @@ function Sheet({ song, onClose }: { song: Song; onClose: () => void }) {
     <div className="relative h-full flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <Header song={song} onClose={onClose} />
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 lg:gap-8 px-4 sm:px-8 lg:px-12 pb-4 lg:pb-8">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 sm:gap-4 lg:gap-8 px-4 sm:px-8 lg:px-12 pb-4 lg:pb-8 overflow-y-auto overscroll-contain lg:overflow-visible">
         {/* Lyrics / queue. Mobile: takes the cover's place. Desktop: docks right. */}
         {panel && (
           <aside className="order-1 lg:order-2 flex-1 lg:flex-none min-h-0 lg:w-[440px] flex flex-col rounded-3xl bg-black/25 border border-white/[0.08] backdrop-blur-xl overflow-hidden animate-fade-in">
@@ -108,7 +108,7 @@ function Sheet({ song, onClose }: { song: Song; onClose: () => void }) {
             panel ? "shrink-0 lg:flex-1 lg:justify-center" : "flex-1 justify-center",
           )}
         >
-          <div className={cn("w-full max-w-[480px] flex flex-col", !panel && "flex-1 lg:flex-none")}>
+          <div className={cn("w-full min-h-0 max-w-[480px] flex flex-col", !panel && "flex-1 lg:flex-none")}>
             <div className={cn("flex-1 min-h-0 items-center justify-center py-2 sm:py-6", panel ? "hidden lg:flex" : "flex")}>
               <Artwork song={song} />
             </div>
@@ -185,7 +185,7 @@ function Artwork({ song }: { song: Song }) {
   return (
     <div
       className={cn(
-        "relative aspect-square w-[min(100%,460px,44dvh)] transition-transform duration-700 ease-[var(--ease-out-expo)]",
+        "relative aspect-square w-[min(100%,460px,40dvh)] transition-transform duration-700 ease-[var(--ease-out-expo)]",
         isPlaying ? "scale-100" : "scale-[0.9]",
       )}
     >

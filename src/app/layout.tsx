@@ -31,6 +31,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#07070b",
   colorScheme: "dark",
 };
@@ -43,7 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body className="min-h-full overflow-hidden">
         <Providers>
-          <div className="h-[100dvh] flex flex-col">
+          <div className="h-[100dvh] flex flex-col pt-[env(safe-area-inset-top)]">
             <PlaybackNotice />
             <div className="flex-1 flex min-h-0 lg:gap-2 lg:p-2 lg:pb-0">
               <Sidebar />
