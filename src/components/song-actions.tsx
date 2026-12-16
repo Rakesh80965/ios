@@ -45,12 +45,12 @@ export function usePlaySong(song: Song, queue?: Song[], playedFrom?: "search") {
   const isPlaying = usePlayer((s) => s.isPlaying);
   const play = React.useCallback(() => {
     const p = usePlayer.getState();
+    if (playedFrom === "search") useLibrary.getState().pushSearchedSong(song);
     if (selectCurrent(p)?.id === song.id) {
       p.togglePlay();
       return;
     }
     p.playSong(song, queue);
-    if (playedFrom === "search") useLibrary.getState().pushSearchedSong(song);
   }, [song, queue, playedFrom]);
   return { play, isCurrent, isPlaying: isCurrent && isPlaying };
 }

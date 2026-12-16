@@ -99,7 +99,7 @@ interface LibraryState {
 }
 
 const RECENT_MAX = 80;
-const SEARCHED_SONGS_MAX = 30;
+const SEARCHED_SONGS_MAX = 10;
 const STATS_MAX = 400;
 
 export function toLite(song: Song): SongLite {
@@ -263,7 +263,7 @@ export const useLibrary = create<LibraryState>()(
     }),
     {
       name: "library-state",
-      version: 3,
+      version: 4,
       storage: createJSONStorage(() => localStorage),
       // Rehydrated from <Providers> after mount, so the first client render
       // matches the server render (see components/providers.tsx).
@@ -309,6 +309,11 @@ export const useLibrary = create<LibraryState>()(
             (lang): lang is string => typeof lang === "string" && PREFERRED_LANGUAGE_SET.has(lang),
           );
           state.languages = selected.length ? selected : [...PREFERRED_LANGUAGES];
+        }
+        if (version < 4) {
+          state.searchedSongs = Array.isArray(state.searchedSongs)
+            ? (state.searchedSongs as Song[]).slice(0, SEARCHED_SONGS_MAX)
+            : [];
         }
         return state as unknown as LibraryState;
       },

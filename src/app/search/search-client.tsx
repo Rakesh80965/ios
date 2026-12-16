@@ -292,14 +292,14 @@ function BrowseHome() {
           <div className="flex items-end justify-between mb-3">
             <div>
               <h2 className="text-2xl font-bold">Recent searches</h2>
-              <p className="text-[13px] text-text-muted mt-0.5">Songs you played from search</p>
+              <p className="text-[13px] text-text-muted mt-0.5">Songs you selected from search</p>
             </div>
             <button onClick={clearSearchedSongs} className="text-xs font-semibold text-text-muted hover:text-white">
               Clear all
             </button>
           </div>
           <div className="grid lg:grid-cols-2 gap-x-6 -mx-2">
-            {searchedSongs.slice(0, 8).map((s, i) => (
+            {searchedSongs.slice(0, 10).map((s, i) => (
               <div key={s.id} className="group/recent relative">
                 <SongRow song={s} index={i} queue={searchedSongs} playedFrom="search" showAlbum={false} hideIndex />
                 <button
@@ -393,7 +393,10 @@ function TopSongCard({ song, queue }: { song: Song; queue: Song[] }) {
   const playSong = usePlayer((s) => s.playSong);
   return (
     <button
-      onClick={() => playSong(song, queue)}
+      onClick={() => {
+        playSong(song, queue);
+        useLibrary.getState().pushSearchedSong(song);
+      }}
       className="group relative block w-full text-left rounded-2xl p-5 bg-white/[0.05] hover:bg-white/[0.09] transition-colors"
     >
       <Cover src={song.image} className="h-24 w-24 shadow-2xl mb-5" rounded="rounded-lg" />
@@ -424,7 +427,11 @@ function TopResultCard({ top }: { top: NonNullable<SearchAllResults["topQuery"]>
       setBusy(true);
       try {
         const r = await fetch(`/api/song?id=${encodeURIComponent(top.id)}`);
-        if (r.ok) playSong((await r.json()) as Song);
+        if (r.ok) {
+          const song = (await r.json()) as Song;
+          playSong(song);
+          useLibrary.getState().pushSearchedSong(song);
+        }
       } finally {
         setBusy(false);
       }
