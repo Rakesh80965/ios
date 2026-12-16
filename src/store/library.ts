@@ -17,6 +17,9 @@ export interface UserProfile {
   createdAt: number;
 }
 
+export const PREFERRED_LANGUAGES = ["hindi", "telugu", "english"] as const;
+const PREFERRED_LANGUAGE_SET: ReadonlySet<string> = new Set(PREFERRED_LANGUAGES);
+
 /** Just enough of a song to seed recommendations and draw a tile. */
 export interface SongLite {
   id: string;
@@ -129,7 +132,7 @@ export const useLibrary = create<LibraryState>()(
       searchedSongs: [],
       stats: {},
       disliked: {},
-      languages: ["hindi", "english"],
+      languages: [...PREFERRED_LANGUAGES],
       playlists: [],
       profile: null,
 
@@ -204,7 +207,10 @@ export const useLibrary = create<LibraryState>()(
         set({ disliked: rest });
       },
       resetTaste: () => set({ stats: {}, disliked: {} }),
-      setLanguages: (langs) => set({ languages: langs.length ? langs.slice(0, 4) : ["hindi"] }),
+      setLanguages: (langs) => {
+        const selected = Array.from(new Set(langs)).filter((lang) => PREFERRED_LANGUAGE_SET.has(lang));
+        set({ languages: selected.length ? selected : [...PREFERRED_LANGUAGES] });
+      },
 
       createPlaylist: (name) => {
         const p: LocalPlaylist = {
@@ -257,7 +263,7 @@ export const useLibrary = create<LibraryState>()(
     }),
     {
       name: "library-state",
-      version: 2,
+      version: 3,
       storage: createJSONStorage(() => localStorage),
       // Rehydrated from <Providers> after mount, so the first client render
       // matches the server render (see components/providers.tsx).
@@ -295,7 +301,14 @@ export const useLibrary = create<LibraryState>()(
           delete state.playCounts;
           state.stats = stats;
           state.disliked = {};
-          state.languages = ["hindi", "english"];
+          state.languages = [...PREFERRED_LANGUAGES];
+        }
+        if (version < 3) {
+          const languages = Array.isArray(state.languages) ? state.languages : [];
+          const selected = Array.from(new Set(languages)).filter(
+            (lang): lang is string => typeof lang === "string" && PREFERRED_LANGUAGE_SET.has(lang),
+          );
+          state.languages = selected.length ? selected : [...PREFERRED_LANGUAGES];
         }
         return state as unknown as LibraryState;
       },

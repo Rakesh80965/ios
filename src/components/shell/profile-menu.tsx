@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
-import { LogOut, Pencil, Phone, User } from "lucide-react";
-import { useLibrary } from "@/store/library";
+import { Languages, LogOut, Pencil, Phone, User } from "lucide-react";
+import { PREFERRED_LANGUAGES, useLibrary } from "@/store/library";
 import {
   Dialog,
   DialogContent,
@@ -31,21 +31,37 @@ export function ProfileMenu({ compact = false }: { compact?: boolean }) {
   const signOut = useLibrary((s) => s.signOut);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
+  const [languagesOpen, setLanguagesOpen] = React.useState(false);
 
   if (!profile) {
     return (
       <>
-        <button
-          onClick={() => { setEditing(false); setDialogOpen(true); }}
-          className={cn(
-            "flex items-center gap-3 px-3 py-2.5 rounded-full bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors w-full justify-center",
-            compact && "h-10 w-10 p-0 justify-center rounded-full",
-          )}
-          aria-label="Sign in"
-        >
-          {compact ? <User className="h-4 w-4" /> : "Sign in"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => { setEditing(false); setDialogOpen(true); }}
+            className={cn(
+              "flex flex-1 min-w-0 items-center gap-3 px-3 py-2.5 rounded-full bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors justify-center",
+              compact && "h-10 w-10 p-0 justify-center rounded-full",
+            )}
+            aria-label="Sign in"
+          >
+            {compact ? <User className="h-4 w-4" /> : "Sign in"}
+          </button>
+          <button
+            onClick={() => setLanguagesOpen(true)}
+            className={cn(
+              "inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-white/8 text-sm font-semibold text-white/80 hover:bg-white/15 hover:text-white transition-colors",
+              compact ? "h-10 w-10" : "h-10 px-3",
+            )}
+            aria-label="Choose song languages"
+            title="Choose song languages"
+          >
+            <Languages className="h-4 w-4" />
+            {!compact && "Languages"}
+          </button>
+        </div>
         <SignInDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={false} />
+        <LanguagePreferencesDialog open={languagesOpen} onOpenChange={setLanguagesOpen} />
       </>
     );
   }
@@ -85,6 +101,10 @@ export function ProfileMenu({ compact = false }: { compact?: boolean }) {
             <Pencil className="h-4 w-4" />
             Edit profile
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setLanguagesOpen(true)}>
+            <Languages className="h-4 w-4" />
+            Song languages
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={signOut} className="text-red-300 focus:bg-red-500/10">
             <LogOut className="h-4 w-4" />
             Sign out
@@ -92,7 +112,61 @@ export function ProfileMenu({ compact = false }: { compact?: boolean }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <SignInDialog open={dialogOpen} onOpenChange={setDialogOpen} editing={editing} />
+      <LanguagePreferencesDialog open={languagesOpen} onOpenChange={setLanguagesOpen} />
     </>
+  );
+}
+
+function LanguagePreferencesDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+}) {
+  const languages = useLibrary((s) => s.languages);
+  const setLanguages = useLibrary((s) => s.setLanguages);
+  const toggle = (language: string) => {
+    if (languages.includes(language)) {
+      if (languages.length > 1) setLanguages(languages.filter((item) => item !== language));
+    } else {
+      setLanguages([...languages, language]);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogTitle className="text-xl font-bold mb-1">Song languages</DialogTitle>
+        <p className="text-sm text-text-muted mb-5">
+          Choose languages for Home charts and personalized recommendations.
+        </p>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Preferred song languages">
+          {PREFERRED_LANGUAGES.map((language) => {
+            const selected = languages.includes(language);
+            return (
+              <button
+                key={language}
+                type="button"
+                onClick={() => toggle(language)}
+                aria-pressed={selected}
+                className={cn(
+                  "rounded-full px-4 py-2 text-sm font-semibold capitalize transition-colors",
+                  selected ? "bg-white text-black" : "bg-white/[0.07] text-text-muted hover:bg-white/[0.13]",
+                )}
+              >
+                {language}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex justify-end pt-4">
+          <Button type="button" variant="accent" onClick={() => onOpenChange(false)}>
+            Done
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

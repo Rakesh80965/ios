@@ -49,9 +49,17 @@ export function parseRecRequest(body: unknown): RecRequest {
       .map((x) => x.slice(0, 120));
 
   const mode = str(b.mode, 12);
+  const preferredLanguages = Array.isArray(b.preferredLanguages)
+    ? b.preferredLanguages
+        .filter((lang): lang is string => typeof lang === "string")
+        .map((lang) => lang.toLowerCase())
+        .filter((lang) => ["hindi", "telugu", "english"].includes(lang))
+        .slice(0, 3)
+    : [];
   return {
     seeds,
     profile,
+    preferredLanguages,
     excludeIds: strings(b.excludeIds, 500),
     excludeKeys: strings(b.excludeKeys, 500),
     limit: num(b.limit) || undefined,

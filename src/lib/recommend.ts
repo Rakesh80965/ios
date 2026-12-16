@@ -413,6 +413,7 @@ async function buildPool(seeds: SeedInput[], req: RecRequest): Promise<Candidate
 
   const excludeIds = new Set(req.excludeIds ?? []);
   const excludeKeys = new Set(req.excludeKeys ?? []);
+  const preferredLanguages = new Set(req.preferredLanguages ?? []);
   for (const s of seeds) {
     excludeIds.add(s.id);
     excludeKeys.add(songKey(s.name));
@@ -422,6 +423,11 @@ async function buildPool(seeds: SeedInput[], req: RecRequest): Promise<Candidate
 
   return pool.all().filter((c) => {
     if (excludeIds.has(c.song.id) || excludeKeys.has(c.key)) return false;
+    if (
+      preferredLanguages.size > 0 &&
+      c.song.language &&
+      !preferredLanguages.has(c.song.language.toLowerCase())
+    ) return false;
     const d = c.song.duration;
     // Under ~100s is almost always a teaser or a "1 min mix" cut.
     if (d && (d < 100 || d > 15 * 60)) return false;

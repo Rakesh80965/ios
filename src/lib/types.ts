@@ -141,6 +141,7 @@ export type RecMode = "radio" | "mix" | "discover";
 export interface RecRequest {
   seeds: SeedInput[];
   profile?: TasteProfile;
+  preferredLanguages?: string[];
   /** Song ids to never return (queue, recently played, disliked). */
   excludeIds?: string[];
   /** Recording fingerprints (see `songKey`) to never return. */

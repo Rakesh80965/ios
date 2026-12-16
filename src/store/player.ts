@@ -231,6 +231,7 @@ export const usePlayer = create<PlayerState>()(
           const body: RecRequest = {
             seeds: pickRadioSeeds(lib, current),
             profile: buildProfile(lib),
+            preferredLanguages: lib.languages,
             // Nothing already queued, recently heard or disliked.
             ...exclusions(lib, queue),
             mode: "radio",

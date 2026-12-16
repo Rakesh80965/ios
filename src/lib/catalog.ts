@@ -27,7 +27,7 @@ const KNOWN_LANGS = new Set([
   "odia", "assamese", "urdu",
 ]);
 
-export const DEFAULT_HOME_LANGS = ["hindi", "english"];
+export const DEFAULT_HOME_LANGS = ["hindi", "telugu", "english"];
 
 /** "hindi, Telugu,xx" → ["hindi", "telugu"]; falls back to the default languages. */
 export function parseHomeLangs(value: string | null | undefined): string[] {

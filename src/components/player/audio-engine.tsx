@@ -237,6 +237,7 @@ export function AudioEngine() {
   const failStreakRef = React.useRef(0);
   // The player stopped itself on a failure; the next press of play means "try again".
   const retryOnPlayRef = React.useRef(false);
+  const interruptedPauseRef = React.useRef(false);
   const [reloadToken, setReloadToken] = React.useState(0);
 
   /**
@@ -416,9 +417,39 @@ export function AudioEngine() {
         safePlay(a);
       }
     } else {
+      interruptedPauseRef.current = false;
       a.pause();
     }
   }, [isPlaying]);
+
+  // Mobile operating systems pause media when a call takes audio focus. Keep
+  // the user's play intent and resume once the app is active again.
+  React.useEffect(() => {
+    const resumeAfterInterruption = () => {
+      if (
+        !interruptedPauseRef.current ||
+        !usePlayer.getState().isPlaying ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      const a = audioRef.current;
+      if (!a?.paused) return;
+      interruptedPauseRef.current = false;
+      safePlay(a);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") resumeAfterInterruption();
+    };
+    window.addEventListener("focus", resumeAfterInterruption);
+    window.addEventListener("pageshow", resumeAfterInterruption);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", resumeAfterInterruption);
+      window.removeEventListener("pageshow", resumeAfterInterruption);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
 
   React.useEffect(() => {
     const a = audioRef.current;
@@ -562,6 +593,7 @@ export function AudioEngine() {
       onWaiting={() => setLoading(true)}
       onPlaying={(e) => {
         setLoading(false);
+        interruptedPauseRef.current = false;
         const a = e.target as HTMLAudioElement;
         plog("playing", { t: Math.round(a.currentTime), volume: a.volume, muted: a.muted });
         // Sound is coming out: whatever was wrong before is over.
@@ -579,6 +611,10 @@ export function AudioEngine() {
         // Repeat-one replays the same song, which must count as a new listen.
         listenRef.current.lastPos = 0;
         next();
+      }}
+      onPause={() => {
+        interruptedPauseRef.current = usePlayer.getState().isPlaying;
+        if (interruptedPauseRef.current) setLoading(false);
       }}
       onError={(e) => void handleError(e.target as HTMLAudioElement)}
     />

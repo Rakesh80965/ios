@@ -15,11 +15,9 @@ import { AlbumCard } from "@/components/cards/album-card";
 import { SongCard } from "@/components/cards/song-card";
 import { PlaylistCard } from "@/components/cards/playlist-card";
 import { cn } from "@/lib/utils";
+import { PREFERRED_LANGUAGES } from "@/store/library";
 
-const LANGUAGES = [
-  "hindi", "english", "punjabi", "tamil", "telugu"
-];
-const DEFAULT_LANGS = "hindi,english";
+const DEFAULT_LANGS = "hindi,telugu,english";
 
 export function HomeClient({ initial }: { initial: HomeData | null }) {
   const hydrated = useHydrated();
@@ -131,13 +129,13 @@ function LanguagePicker() {
     if (languages.includes(lang)) {
       if (languages.length > 1) setLanguages(languages.filter((l) => l !== lang));
     } else {
-      setLanguages([...languages, lang].slice(-4));
+      setLanguages([...languages, lang]);
     }
   };
   return (
     <div className="-mx-4 px-4 md:mx-0 md:px-0 overflow-x-auto scrollbar-none md:max-w-[52%]">
-      <div className="flex gap-1.5 w-max md:w-auto md:flex-wrap md:justify-end" role="group" aria-label="Chart languages">
-        {LANGUAGES.map((lang) => {
+      <div className="flex gap-1.5 w-max md:w-auto md:flex-wrap md:justify-end" role="group" aria-label="Preferred song languages">
+        {PREFERRED_LANGUAGES.map((lang) => {
           const on = hydrated && languages.includes(lang);
           return (
             <button

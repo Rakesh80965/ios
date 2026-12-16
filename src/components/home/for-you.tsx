@@ -39,8 +39,8 @@ function writeCache(c: Cached) {
 }
 
 /** Rebuild when ~6 more listens or a few new likes have come in. */
-function tasteKey(plays: number, likes: number, dislikes: number) {
-  return `${Math.floor(plays / 6)}:${Math.floor(likes / 3)}:${dislikes}`;
+function tasteKey(plays: number, likes: number, dislikes: number, languages: string[]) {
+  return `${Math.floor(plays / 6)}:${Math.floor(likes / 3)}:${dislikes}:${languages.join(",")}`;
 }
 
 export function ForYou() {
@@ -48,7 +48,8 @@ export function ForYou() {
   const plays = useLibrary((s) => totalPlays(s));
   const likes = useLibrary((s) => s.likedOrder.length);
   const dislikes = useLibrary((s) => Object.keys(s.disliked).length);
-  const key = tasteKey(plays, likes, dislikes);
+  const languages = useLibrary((s) => s.languages);
+  const key = tasteKey(plays, likes, dislikes, languages);
 
   const [sections, setSections] = React.useState<RecSection[] | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -75,6 +76,7 @@ export function ForYou() {
         const body: RecRequest = {
           seeds,
           profile: buildProfile(lib),
+          preferredLanguages: lib.languages,
           ...exclusions(lib),
           mode: "mix",
         };
