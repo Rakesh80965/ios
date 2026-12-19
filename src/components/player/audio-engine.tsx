@@ -195,7 +195,7 @@ export function AudioEngine() {
     return () => window.removeEventListener("pagehide", onHide);
   }, [flushListen]);
 
-  const safePlay = (a: HTMLAudioElement) => {
+  const safePlay = (a: HTMLAudioElement, resumingInterruption = false) => {
     const p = a.play();
     if (p)
       p.catch((e: DOMException) => {
@@ -203,6 +203,12 @@ export function AudioEngine() {
         if (e.name === "AbortError") return;
         plog("play-rejected", { name: e.name, msg: e.message });
         if (e.name === "NotAllowedError") {
+          if (resumingInterruption) {
+            // Keep the original play intent: mobile browsers can reject a
+            // resume while the phone still owns audio focus.
+            interruptedPauseRef.current = true;
+            return;
+          }
           // The browser wants a fresh tap first (phones, or a tab that was in
           // the background). Show the real state instead of a silent "playing" UI.
           setPlaying(false);
@@ -248,6 +254,7 @@ export function AudioEngine() {
   // The player stopped itself on a failure; the next press of play means "try again".
   const retryOnPlayRef = React.useRef(false);
   const interruptedPauseRef = React.useRef(false);
+  const resumeAfterInterruptionRef = React.useRef<() => void>(() => {});
   const [reloadToken, setReloadToken] = React.useState(0);
 
   /**
@@ -424,7 +431,7 @@ export function AudioEngine() {
       // when the browser skipped preloading (phones often ignore preload) and
       // is sitting idle: then play() itself is what starts the download.
       if (a.readyState >= 2 || (a.getAttribute("src") && a.networkState === HTMLMediaElement.NETWORK_IDLE)) {
-        safePlay(a);
+        safePlay(a, interruptedPauseRef.current);
       }
     } else {
       interruptedPauseRef.current = false;
@@ -445,9 +452,9 @@ export function AudioEngine() {
       }
       const a = audioRef.current;
       if (!a?.paused) return;
-      interruptedPauseRef.current = false;
-      safePlay(a);
+      safePlay(a, true);
     };
+    resumeAfterInterruptionRef.current = resumeAfterInterruption;
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") resumeAfterInterruption();
     };
@@ -598,7 +605,7 @@ export function AudioEngine() {
         plog("canplay", { wantPlay: wantPlayRef.current });
         clearStall();
         setLoading(false);
-        if (wantPlayRef.current) safePlay(e.target as HTMLAudioElement);
+        if (wantPlayRef.current) safePlay(e.target as HTMLAudioElement, interruptedPauseRef.current);
       }}
       onWaiting={() => setLoading(true)}
       onPlaying={(e) => {
@@ -618,13 +625,19 @@ export function AudioEngine() {
       }}
       onEnded={() => {
         flushListen("finished");
+        interruptedPauseRef.current = false;
         // Repeat-one replays the same song, which must count as a new listen.
         listenRef.current.lastPos = 0;
         next();
       }}
       onPause={() => {
         interruptedPauseRef.current = usePlayer.getState().isPlaying;
-        if (interruptedPauseRef.current) setLoading(false);
+        if (interruptedPauseRef.current) {
+          setLoading(false);
+          // Some phones dispatch the focus/visibility event before this pause
+          // event. Retry once after the event order has settled in that case.
+          window.setTimeout(() => resumeAfterInterruptionRef.current(), 500);
+        }
       }}
       onError={(e) => void handleError(e.target as HTMLAudioElement)}
     />
