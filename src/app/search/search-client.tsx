@@ -59,6 +59,8 @@ interface YtmResponse {
   playable: boolean;
 }
 
+const SEARCH_FAILED = "Search failed. Check your connection and try again.";
+
 export function SearchClient() {
   const params = useSearchParams();
   const q = params.get("q") ?? "";
@@ -108,11 +110,11 @@ export function SearchClient() {
 
         <TabsContent value="all">
           {allReq.loading && !all && <ListSkeleton rows={6} />}
-          {allReq.error && <ErrorBox msg="Search failed. Check your connection and try again." />}
+          {allReq.error && <ErrorBox msg={SEARCH_FAILED} />}
           {all && (
             <div className="space-y-10">
               {(all.topQuery || all.songs.length > 0) && (
-                <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+                <div className="grid gap-6 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
                   {all.topQuery ? (
                     <section>
                       <h2 className="text-2xl font-bold mb-3">Top result</h2>
@@ -155,7 +157,7 @@ export function SearchClient() {
                       Show all
                     </button>
                   </div>
-                  <div className="grid lg:grid-cols-2 gap-x-6 -mx-2">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 -mx-2">
                     {ytmOnly.slice(0, 6).map((s, i) => (
                       <SongRow key={s.id} song={s} index={i} queue={ytmOnly} showAlbum={false} hideIndex playedFrom="search" />
                     ))}
@@ -201,6 +203,7 @@ export function SearchClient() {
             </div>
           )}
           {songsReq.data?.results.length === 0 && <EmptyResults q={q} />}
+          {songsReq.error && <ErrorBox msg={SEARCH_FAILED} />}
         </TabsContent>
 
         <TabsContent value="ytmusic">
@@ -225,6 +228,8 @@ export function SearchClient() {
               ))}
             </CardGrid>
           )}
+          {albumsReq.data?.results.length === 0 && <EmptyResults q={q} />}
+          {albumsReq.error && <ErrorBox msg={SEARCH_FAILED} />}
         </TabsContent>
 
         <TabsContent value="artists">
@@ -236,6 +241,8 @@ export function SearchClient() {
               ))}
             </CardGrid>
           )}
+          {artistsReq.data?.results.length === 0 && <EmptyResults q={q} />}
+          {artistsReq.error && <ErrorBox msg={SEARCH_FAILED} />}
         </TabsContent>
 
         <TabsContent value="playlists">
@@ -247,6 +254,8 @@ export function SearchClient() {
               ))}
             </CardGrid>
           )}
+          {playlistsReq.data?.results.length === 0 && <EmptyResults q={q} />}
+          {playlistsReq.error && <ErrorBox msg={SEARCH_FAILED} />}
         </TabsContent>
 
         <TabsContent value="youtube">
@@ -307,13 +316,13 @@ function BrowseHome() {
               Clear all
             </button>
           </div>
-          <div className="grid lg:grid-cols-2 gap-x-6 -mx-2">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 -mx-2">
             {searchedSongs.slice(0, 10).map((s, i) => (
               <div key={s.id} className="group/recent relative">
-                <SongRow song={s} index={i} queue={searchedSongs} playedFrom="search" showAlbum={false} hideIndex />
+                <SongRow song={s} index={i} queue={searchedSongs} playedFrom="search" showAlbum={false} hideIndex className="touch:gap-x-[18px]" />
                 <button
                   onClick={() => removeSearchedSong(s.id)}
-                  className="absolute right-12 top-1/2 -translate-y-1/2 h-7 w-7 hidden group-hover/recent:grid place-items-center rounded-full text-text-dim hover:text-white hover:bg-white/10"
+                  className="absolute right-12 top-1/2 -translate-y-1/2 h-7 w-7 hidden group-hover/recent:grid touch:grid place-items-center rounded-full text-text-dim hover:text-white hover:bg-white/10"
                   aria-label={`Remove ${s.name} from recent searches`}
                 >
                   <X className="h-3.5 w-3.5" />

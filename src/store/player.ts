@@ -1,6 +1,8 @@
 "use client";
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { persist } from "zustand/middleware";
+import { safeStorage } from "@/lib/safe-storage";
+import { timeoutSignal } from "@/lib/player-log";
 import type { RecRequest, Song } from "@/lib/types";
 import { useLibrary } from "@/store/library";
 import { buildProfile, exclusions, pickRadioSeeds } from "@/lib/taste";
@@ -45,7 +47,10 @@ interface PlayerState {
   setCurrentTime: (t: number) => void;
   setDuration: (d: number) => void;
   seek: (t: number) => void;
+  /** The listener asked for the next song: moves on even in repeat-one. */
   next: () => void;
+  /** The current song played to its end: honours repeat-one. */
+  songEnded: () => void;
   prev: () => void;
   setVolume: (v: number) => void;
   toggleMute: () => void;
@@ -95,6 +100,43 @@ function shuffleArray<T>(arr: T[], pinIndex = 0): T[] {
  */
 let pendingAdvance = false;
 
+/**
+ * Bumped whenever the queue is replaced. A suggestion fetch started for an
+ * earlier queue must neither append to the new one nor advance it.
+ */
+let queueGeneration = 0;
+function abandonSuggestions() {
+  queueGeneration += 1;
+  pendingAdvance = false;
+}
+
+/** How long the recommender may take before the fetch counts as failed. */
+const SUGGEST_TIMEOUT_MS = 20_000;
+
+/**
+ * State change that plays queue entry `i` from the start. The audio engine
+ * reloads when the song id changes; when the entry is the same song again
+ * (repeat-all on one song, duplicates in the queue) it needs a seek to 0
+ * instead, or nothing would happen and the player would sit there in silence.
+ */
+function moveTo(s: PlayerState, i: number): Partial<PlayerState> {
+  const same = !!s.queue[i] && s.queue[i].id === s.queue[s.index]?.id;
+  return {
+    index: i,
+    currentTime: 0,
+    isPlaying: true,
+    ...(same ? { seekTo: 0, seekToken: s.seekToken + 1 } : {}),
+  };
+}
+
+/** `suggestedIds` without `id`: the listener queued this song themselves. */
+function unsuggest(suggestedIds: Record<string, true>, id: string): Record<string, true> {
+  if (!suggestedIds[id]) return suggestedIds;
+  const { [id]: _omit, ...rest } = suggestedIds;
+  void _omit;
+  return rest;
+}
+
 export const usePlayer = create<PlayerState>()(
   persist(
     (set, get) => ({
@@ -124,7 +166,10 @@ export const usePlayer = create<PlayerState>()(
         const startIdx = idx >= 0 ? idx : 0;
         const final = get().shuffle ? shuffleArray(q, startIdx) : q;
         const finalIdx = final.findIndex((s) => s.id === song.id);
+        abandonSuggestions();
         set({
+          suggestedIds: {},
+          loadingSuggestions: false,
           queue: final,
           originalQueue: q,
           index: finalIdx >= 0 ? finalIdx : 0,
@@ -138,7 +183,10 @@ export const usePlayer = create<PlayerState>()(
         const final = get().shuffle ? shuffleArray(queue, startIndex) : queue;
         const startSongId = queue[startIndex]?.id;
         const finalIdx = startSongId ? final.findIndex((s) => s.id === startSongId) : 0;
+        abandonSuggestions();
         set({
+          suggestedIds: {},
+          loadingSuggestions: false,
           queue: final,
           originalQueue: queue,
           index: finalIdx >= 0 ? finalIdx : 0,
@@ -158,14 +206,10 @@ export const usePlayer = create<PlayerState>()(
       next: () => {
         const { queue, index, repeat, autoplay } = get();
         if (!queue.length) return;
-        if (repeat === "one") {
-          set({ seekTo: 0, seekToken: get().seekToken + 1, currentTime: 0, isPlaying: true });
-          return;
-        }
         if (index + 1 < queue.length) {
-          set({ index: index + 1, currentTime: 0, isPlaying: true });
+          set(moveTo(get(), index + 1));
         } else if (repeat === "all") {
-          set({ index: 0, currentTime: 0, isPlaying: true });
+          set(moveTo(get(), 0));
         } else if (autoplay) {
           // Queue ended — fetch suggestions and resume playback when they land.
           void get().loadSuggestionsAndAppend({ advance: true });
@@ -174,13 +218,20 @@ export const usePlayer = create<PlayerState>()(
         }
       },
 
+      songEnded: () => {
+        const s = get();
+        if (s.repeat === "one" && s.queue.length) set(moveTo(s, s.index));
+        else s.next();
+      },
+
       prev: () => {
         const { index, currentTime } = get();
-        if (currentTime > 3) {
+        pendingAdvance = false;
+        if (currentTime > 3 || index === 0) {
           set({ seekTo: 0, seekToken: get().seekToken + 1, currentTime: 0 });
           return;
         }
-        if (index > 0) set({ index: index - 1, currentTime: 0, isPlaying: true });
+        set(moveTo(get(), index - 1));
       },
 
       setVolume: (v) => set({ volume: Math.max(0, Math.min(1, v)), muted: false }),
@@ -196,11 +247,14 @@ export const usePlayer = create<PlayerState>()(
         const currentSong = queue[index];
         if (next) {
           const shuffled = shuffleArray(queue, index);
-          set({ shuffle: true, queue: shuffled, index: 0 });
+          // Remember the order as it is now, including songs added or moved.
+          set({ shuffle: true, queue: shuffled, originalQueue: queue, index: 0 });
         } else {
           // Restore original order, find current song in it
           const newIdx = originalQueue.findIndex((s) => s.id === currentSong?.id);
-          set({ shuffle: false, queue: originalQueue, index: newIdx >= 0 ? newIdx : 0 });
+          // Never swap out the song that's playing just because the order changed.
+          if (newIdx < 0) set({ shuffle: false });
+          else set({ shuffle: false, queue: originalQueue, index: newIdx });
         }
       },
 
@@ -221,7 +275,10 @@ export const usePlayer = create<PlayerState>()(
           return;
         }
 
+        const generation = queueGeneration;
+        const stale = () => generation !== queueGeneration;
         const stop = () => {
+          if (stale()) return;
           const shouldStop = pendingAdvance;
           pendingAdvance = false;
           set(shouldStop ? { isPlaying: false, loadingSuggestions: false } : { loadingSuggestions: false });
@@ -240,13 +297,23 @@ export const usePlayer = create<PlayerState>()(
             mode: "radio",
             limit: 20,
           };
-          const r = await fetch("/api/recommend", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
+          const ask = async () => {
+            const r = await fetch("/api/recommend", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+              // Without a limit a hung request blocks every later attempt.
+              signal: timeoutSignal(SUGGEST_TIMEOUT_MS),
+            });
+            if (!r.ok) throw new Error("recommend failed");
+            return (await r.json()) as { results: Song[] };
+          };
+          // One dropped request shouldn't end the music: try twice.
+          const { results } = await ask().catch((e) => {
+            if (stale()) throw e;
+            return ask();
           });
-          if (!r.ok) throw new Error("recommend failed");
-          const { results } = (await r.json()) as { results: Song[] };
+          if (stale()) return;
 
           if (useLibrary.getState().languages.join(",") !== preferredLanguages.join(",")) {
             set({ loadingSuggestions: false });
@@ -286,8 +353,9 @@ export const usePlayer = create<PlayerState>()(
       },
 
       startRadio: (song) => {
-        pendingAdvance = false;
+        abandonSuggestions();
         set({
+          loadingSuggestions: false,
           queue: [song],
           originalQueue: [song],
           index: 0,
@@ -330,42 +398,67 @@ export const usePlayer = create<PlayerState>()(
         const nextSuggested = { ...suggestedIds };
         for (const id of dropped) delete nextSuggested[id];
         set({
-          queue: queue.filter((song) => !dropped.has(song.id)),
-          originalQueue: originalQueue.filter((song) => !dropped.has(song.id)),
+          queue: queue.filter((song, i) => i <= index || !dropped.has(song.id)),
+          originalQueue: originalQueue.filter((song) => !dropped.has(song.id) || song.id === queue[index]?.id),
           suggestedIds: nextSuggested,
         });
         if (autoplay && get().queue[get().index]) void get().loadSuggestionsAndAppend();
       },
 
-      addToQueue: (song) => set({ queue: [...get().queue, song], originalQueue: [...get().originalQueue, song] }),
+      addToQueue: (song) => {
+        const { queue, originalQueue, index, suggestedIds } = get();
+        // Songs the listener picks play before autoplay's suggestions, which is
+        // also how the queue panel lists them.
+        const firstSuggested = queue.findIndex((s, i) => i > index && suggestedIds[s.id]);
+        const at = firstSuggested < 0 ? queue.length : firstSuggested;
+        set({
+          queue: [...queue.slice(0, at), song, ...queue.slice(at)],
+          originalQueue: [...originalQueue, song],
+          suggestedIds: unsuggest(suggestedIds, song.id),
+        });
+      },
 
       playNext: (song) => {
-        const { queue, index, originalQueue } = get();
+        const { queue, index, originalQueue, suggestedIds } = get();
         const newQueue = [...queue];
         newQueue.splice(index + 1, 0, song);
-        set({ queue: newQueue, originalQueue: [...originalQueue, song] });
+        set({
+          queue: newQueue,
+          originalQueue: [...originalQueue, song],
+          suggestedIds: unsuggest(suggestedIds, song.id),
+        });
       },
 
       removeFromQueue: (queueIndex) => {
-        const { queue, index, suggestedIds } = get();
+        const { queue, originalQueue, index, suggestedIds } = get();
         if (queueIndex === index) return; // skip removing currently-playing
         const removed = queue[queueIndex];
         const newQueue = queue.filter((_, i) => i !== queueIndex);
         const newIndex = queueIndex < index ? index - 1 : index;
         const newSuggested = { ...suggestedIds };
         if (removed) delete newSuggested[removed.id];
-        set({ queue: newQueue, index: newIndex, suggestedIds: newSuggested });
+        // Also from the unshuffled order, or turning shuffle off brings it back.
+        const inOriginal = originalQueue.findIndex((s) => s.id === removed?.id);
+        set({
+          queue: newQueue,
+          originalQueue: originalQueue.filter((_, i) => i !== inOriginal),
+          index: newIndex,
+          suggestedIds: newSuggested,
+        });
       },
 
-      clearQueue: () =>
+      clearQueue: () => {
+        abandonSuggestions();
         set({
+          loadingSuggestions: false,
           queue: [],
           originalQueue: [],
           index: 0,
           isPlaying: false,
           currentTime: 0,
           suggestedIds: {},
-        }),
+        });
+      },
 
       moveQueueItem: (fromIndex, toIndex) => {
         const { queue, index } = get();
@@ -382,10 +475,10 @@ export const usePlayer = create<PlayerState>()(
         const [moved] = newQueue.splice(fromIndex, 1);
         newQueue.splice(toIndex, 0, moved);
         // Keep `index` pointing at the same song after the move.
-        const currentSong = queue[index];
-        const newIndex = currentSong
-          ? newQueue.indexOf(currentSong)
-          : Math.min(index, newQueue.length - 1);
+        let newIndex = index;
+        if (fromIndex === index) newIndex = toIndex;
+        else if (fromIndex < index && toIndex >= index) newIndex = index - 1;
+        else if (fromIndex > index && toIndex <= index) newIndex = index + 1;
         set({ queue: newQueue, index: newIndex });
       },
 
@@ -395,12 +488,13 @@ export const usePlayer = create<PlayerState>()(
 
       jumpTo: (queueIndex) => {
         if (queueIndex < 0 || queueIndex >= get().queue.length) return;
-        set({ index: queueIndex, currentTime: 0, isPlaying: true });
+        pendingAdvance = false;
+        set(moveTo(get(), queueIndex));
       },
     }),
     {
       name: "player-state",
-      storage: createJSONStorage(() => localStorage),
+      storage: safeStorage(),
       skipHydration: true,
       partialize: (s) => ({
         volume: s.volume,

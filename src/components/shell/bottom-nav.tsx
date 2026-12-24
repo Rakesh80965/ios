@@ -47,7 +47,7 @@ export function BottomNav() {
   const pathname = usePathname();
   return (
     <nav
-      className="lg:hidden grid grid-cols-3 border-t border-white/[0.06] bg-[#07070b]/90 backdrop-blur-2xl pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5"
+      className="lg:hidden grid grid-cols-3 border-t border-white/[0.06] bg-[#07070b]/90 backdrop-blur-2xl pb-[max(env(safe-area-inset-bottom),6px)] pt-1.5 short:pt-0"
       aria-label="Primary"
     >
       {ITEMS.map(({ href, label, match, render }) => {
@@ -57,7 +57,7 @@ export function BottomNav() {
             key={href}
             href={href}
             className={cn(
-              "relative flex flex-col items-center justify-center gap-1 py-1.5 transition-colors",
+              "relative flex flex-col items-center justify-center gap-1 py-1.5 short:flex-row short:gap-2 transition-colors",
               active ? "text-white" : "text-text-dim hover:text-white",
             )}
             aria-current={active ? "page" : undefined}

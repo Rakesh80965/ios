@@ -29,7 +29,7 @@ export function TrendingList({ songs }: { songs: Song[] }) {
           </button>
         }
       />
-      <div className="grid lg:grid-cols-2 gap-x-6 -mx-2">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 -mx-2">
         {top.map((s, i) => (
           <SongRow key={s.id} song={s} index={i} queue={songs} showAlbum={false} />
         ))}

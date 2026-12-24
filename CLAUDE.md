@@ -95,7 +95,9 @@ UI / Pages                Server components call the lib/catalog.ts
 
 **Some songs return without `encrypted_media_url`** (autocomplete, the launch feed's new singles and other "summary" endpoints). Don't fail — `components/player/audio-engine.tsx` calls `/api/song?id=<id>` to hydrate whichever song is about to play. **Do not** hydrate the entire queue in a `Promise.all` — that fires N parallel requests and tanks responsiveness on big lists.
 
-**Audio playback must wait for `canplay`, not call `play()` after `load()`.** The audio engine sets `src` + `load()` but does NOT call `play()` from the load effect. A ref (`wantPlayRef`) tracks the desired play state; the `onCanPlay` handler calls `play()` if true. Calling `play()` immediately after `load()` rejects with NotSupportedError because no data has arrived yet — this is the bug that caused "songs don't play."
+**`play()` is requested in `loadUrl()`, right after `load()`, when `wantPlayRef` is true.** The promise stays pending until data arrives. Waiting for `canplay` alone left the queue silent between songs on phones that ignore `preload` or have the screen off, because `canplay` never fires there. `onCanPlay` still calls `safePlay` as a backup (a no-op when already playing). A NotSupportedError rejection only means that stream is bad; the `error` event handles it.
+
+**Moving through the queue.** `next()` is the listener asking (ignores repeat-one); `songEnded()` is the song finishing (honours it). The engine reloads only when the song *id* changes, so the store's `moveTo()` adds a seek to 0 when the target is the same song again (repeat-all on one song, duplicates). Set `index` through `moveTo()`, never directly. Replacing the queue must call `abandonSuggestions()`, or a suggestion fetch for the old queue lands in the new one.
 
 **Playback failure handling (audio-engine.tsx).** A `play()` rejected with NotAllowedError (the browser wants a fresh tap) sets `isPlaying` false and shows a toast, so the UI never sits in a silent "playing" state. A stream that isn't playable within 15s (30s for yt-dlp) is treated like a codec error: step down a quality, then skip. When the next song needs async work first (JioSaavn twin lookup, `/api/song` hydration), the engine clears the old `src` and calls `load()` immediately, inside the tap. That silences the old song and counts as the user gesture phones require. If `isPlaying` turns on while the element sits idle with a `src` but no data (phones often ignore `preload`), the engine calls `play()` directly, because `canplay` would never fire.
 
@@ -127,6 +129,8 @@ Two Zustand stores, both `persist`-wrapped against `localStorage`:
 
 - `src/store/player.ts` — queue, index, isPlaying, shuffle/repeat, volume, full-player/lyrics/queue panel open flags. `playSong(song, queue?)` and `playQueue(queue, startIndex)` are the entry points. Seeks are token-based: `seek(t)` increments `seekToken` which the audio engine watches in an effect.
 - `src/store/library.ts` — `liked`, `likedOrder`, `recent` (capped 80), `searchedSongs`, `playlists` (each with denormalized `songs`), `languages`, and the recommender's inputs: `stats` (per song: plays / completes / skips / listenSec / last, pruned to 400) written by `recordListen(song, sec, outcome)` from the audio engine, and `disliked` ("Not for me", stores a `SongLite`). Persist `version: 2` with a migration from v1's `playCounts`.
+
+Both stores persist through `lib/safe-storage.ts` (skips writes when no persisted field changed, and survives a full localStorage).
 
 Both stores use `skipHydration: true`; `components/providers.tsx` rehydrates them in an effect and exposes `useHydrated()`. This keeps the server render and first client render identical — gate anything that reads persisted state on `useHydrated()` instead of reading it during the first render.
 
@@ -166,6 +170,8 @@ Affinity per song (taste.ts): finished +1, partial +0.4, early skip −0.7 (fadi
 Pages sit in `px-4 lg:px-8 pt-2`. Detail heroes (`components/detail/hero.tsx`) bleed with `-mx-4 lg:-mx-8 -mt-[72px] pt-[72px]` to slide under the top bar — keep those in sync if the shell padding or top-bar height (h-16) changes.
 
 Full player: on desktop the lyrics/queue panel docks right; on mobile it replaces the cover. It is rendered once and re-ordered with CSS `order`, so it never mounts twice. The dialog focuses itself on open (not the close button) so Space toggles playback. Dropdown menus use `z-[70]` to sit above it.
+
+Phones: controls revealed with `group-hover` need a `touch:` counterpart (no hover there), `short:` targets a phone held sideways, single-column grids need `grid-cols-1` (otherwise long titles widen the page), and inputs are forced to 16px on touch because iOS zooms the page into anything smaller.
 
 ### Search dedupe + ranking
 

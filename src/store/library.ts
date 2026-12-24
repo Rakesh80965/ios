@@ -1,6 +1,7 @@
 "use client";
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { persist } from "zustand/middleware";
+import { safeStorage } from "@/lib/safe-storage";
 import type { Song, SongSource } from "@/lib/types";
 
 export interface LocalPlaylist {
@@ -264,7 +265,7 @@ export const useLibrary = create<LibraryState>()(
     {
       name: "library-state",
       version: 4,
-      storage: createJSONStorage(() => localStorage),
+      storage: safeStorage<LibraryState>(),
       // Rehydrated from <Providers> after mount, so the first client render
       // matches the server render (see components/providers.tsx).
       skipHydration: true,

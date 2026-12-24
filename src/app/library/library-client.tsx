@@ -22,6 +22,7 @@ import { toast } from "@/store/toast";
 import { TrackList } from "@/components/detail/track-list";
 import { HeroIconButton, HeroPlayButton, HeroShuffleButton } from "@/components/detail/hero";
 import { useHydrated } from "@/components/providers";
+import { HOME_RECS_CACHE_KEY } from "@/lib/home-recs-cache";
 import { useTasteSource } from "@/lib/use-library-snapshot";
 import { buildProfile, topArtists } from "@/lib/taste";
 import type { Song } from "@/lib/types";
@@ -329,7 +330,7 @@ function TasteTab() {
           hint="Play a few songs and like the ones you love — your mixes on Home start adapting right away."
         />
       ) : (
-        <div className="grid lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-8">
           <section>
             <h3 className="font-display text-lg font-bold mb-3">Artists you come back to</h3>
             <div className="space-y-1">
@@ -417,7 +418,7 @@ function TasteTab() {
             if (!window.confirm("Reset what the recommender has learned?")) return;
             resetTaste();
             try {
-              sessionStorage.removeItem("home-recs-v1");
+              sessionStorage.removeItem(HOME_RECS_CACHE_KEY);
             } catch {}
             toast("Recommendations reset");
           }}

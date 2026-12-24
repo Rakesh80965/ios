@@ -195,7 +195,8 @@ function SongMenuItems({
       )}
       {song.album?.id && (
         <DropdownMenuItem asChild>
-          <Link href={`/album/${song.album.id}`}>
+          {/* From the full player, the page would open hidden behind it. */}
+          <Link href={`/album/${song.album.id}`} onClick={() => usePlayer.getState().setFullPlayerOpen(false)}>
             <Disc3 className="h-4 w-4" /> Go to album
           </Link>
         </DropdownMenuItem>

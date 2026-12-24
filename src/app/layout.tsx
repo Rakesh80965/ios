@@ -44,9 +44,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${bricolage.variable} ${devanagari.variable} h-full antialiased`}
     >
-      <body className="min-h-full overflow-hidden">
+      <body>
         <Providers>
-          <div className="h-[100dvh] flex flex-col pt-[env(safe-area-inset-top)]">
+          <div className="h-[100dvh] flex flex-col pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
             <PlaybackNotice />
             <div className="flex-1 flex min-h-0 lg:gap-2 lg:p-2 lg:pb-0">
               <Sidebar />

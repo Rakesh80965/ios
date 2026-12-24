@@ -10,7 +10,7 @@ export function Toaster() {
   if (!toasts.length) return null;
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-[148px] lg:bottom-[104px] z-[60] flex flex-col items-center gap-2 px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(142px+max(env(safe-area-inset-bottom),6px))] lg:bottom-[104px] z-[60] flex flex-col items-center gap-2 px-4"
       role="status"
       aria-live="polite"
     >

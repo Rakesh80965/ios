@@ -5,6 +5,7 @@ import type { RecHomeResponse, RecRequest, RecSection } from "@/lib/types";
 import { useLibrary } from "@/store/library";
 import { usePlayer } from "@/store/player";
 import { buildProfile, exclusions, pickHomeSeeds, totalPlays } from "@/lib/taste";
+import { HOME_RECS_CACHE_KEY } from "@/lib/home-recs-cache";
 import { useHydrated } from "@/components/providers";
 import { Rail, RailSkeleton } from "@/components/cards/rail";
 import { SongCard } from "@/components/cards/song-card";
@@ -21,12 +22,11 @@ interface Cached {
   at: number;
   sections: RecSection[];
 }
-const CACHE_KEY = "home-recs-v2";
 const MAX_AGE = 30 * 60 * 1000;
 
 function readCache(): Cached | null {
   try {
-    const raw = sessionStorage.getItem(CACHE_KEY);
+    const raw = sessionStorage.getItem(HOME_RECS_CACHE_KEY);
     return raw ? (JSON.parse(raw) as Cached) : null;
   } catch {
     return null;
@@ -34,7 +34,7 @@ function readCache(): Cached | null {
 }
 function writeCache(c: Cached) {
   try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify(c));
+    sessionStorage.setItem(HOME_RECS_CACHE_KEY, JSON.stringify(c));
   } catch {}
 }
 

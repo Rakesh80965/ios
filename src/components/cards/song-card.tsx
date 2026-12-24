@@ -51,7 +51,7 @@ export function SongCard({
         >
           {isPlaying ? <Pause className="h-5 w-5 fill-black" /> : <Play className="h-5 w-5 fill-black ml-0.5" />}
         </button>
-        <div className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 touch:opacity-100 transition-opacity">
           <SongActionsMenu
             song={song}
             onShare={() => setShareOpen(true)}

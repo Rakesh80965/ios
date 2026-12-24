@@ -45,6 +45,7 @@ export function LyricsPanel({ className }: { className?: string }) {
     const hit = lyricsCache.get(current.id);
     if (hit) {
       setLyrics(hit);
+      setLoading(false); // a request for the previous song may have been cut short
       return;
     }
     const ctrl = new AbortController();
@@ -53,7 +54,7 @@ export function LyricsPanel({ className }: { className?: string }) {
     fetch(lyricsUrl(current), { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : { hasSync: false, lines: [] }))
       .then((data: Lyrics) => {
-        lyricsCache.set(current.id, data);
+        if (data.lines?.length) lyricsCache.set(current.id, data);
         setLyrics(data);
       })
       .catch(() => {})

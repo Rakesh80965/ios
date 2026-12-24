@@ -92,6 +92,17 @@ async function findSaavnTwin(song: Song): Promise<Song | null> {
   }
 }
 
+/** `s` playing from its JioSaavn copy. Keeps the song's identity (likes, stats). */
+function withTwin(s: Song, twin: Song): Song {
+  return {
+    ...s,
+    downloadUrls: twin.downloadUrls,
+    language: s.language || twin.language,
+    album: s.album?.id ? s.album : twin.album,
+    hasLyrics: twin.hasLyrics,
+  };
+}
+
 export function AudioEngine() {
   const hydrated = useHydrated();
   const preferredLanguages = useLibrary((s) => s.languages);
@@ -108,7 +119,6 @@ export function AudioEngine() {
   const setLoading = usePlayer((s) => s.setLoading);
   const setCurrentTime = usePlayer((s) => s.setCurrentTime);
   const setDuration = usePlayer((s) => s.setDuration);
-  const next = usePlayer((s) => s.next);
 
   React.useEffect(() => {
     if (hydrated) {
@@ -196,6 +206,7 @@ export function AudioEngine() {
   }, [flushListen]);
 
   const safePlay = (a: HTMLAudioElement, resumingInterruption = false) => {
+    if (!a.paused && !a.ended) return; // already playing, or about to
     const p = a.play();
     if (p)
       p.catch((e: DOMException) => {
@@ -224,12 +235,22 @@ export function AudioEngine() {
 
   // A stream that never becomes playable would otherwise spin forever.
   const stallTimerRef = React.useRef(0);
+  // Where to pick the song up again after its stream broke off part-way.
+  const resumeAtRef = React.useRef(0);
   const clearStall = () => window.clearTimeout(stallTimerRef.current);
   const armStall = (ms: number) => {
     clearStall();
     stallTimerRef.current = window.setTimeout(() => {
       const a = audioRef.current;
       if (!a || a.readyState >= 3 || !wantPlayRef.current) return;
+      // Offline (a tunnel, a lift): no other stream would do better. Keep waiting.
+      if (!navigator.onLine) return armStall(ms);
+      // Only the last moments are missing: call it finished.
+      if (a.duration && a.currentTime > 0 && a.duration - a.currentTime < 3) {
+        plog("stalled-at-end", { t: Math.round(a.currentTime) });
+        finishSong();
+        return;
+      }
       console.warn("[player] stream stalled", a.currentSrc);
       plog("stalled", { ready: a.readyState, net: a.networkState, src: a.currentSrc.slice(-60) });
       void handleError(a, true);
@@ -242,9 +263,14 @@ export function AudioEngine() {
     if (!a) return;
     plog("load", { song: song.name, url: url.slice(0, 160) });
     retryOnPlayRef.current = false;
+    interruptedPauseRef.current = false;
     a.src = url;
     a.load();
     armStall(needsYtDlp(song) ? STALL_MS * 2 : STALL_MS);
+    // Ask for playback right away; the promise settles once data arrives. A
+    // locked or backgrounded phone may not buffer (so never fire canplay) for
+    // an element nobody asked to play, and the queue would stop between songs.
+    if (wantPlayRef.current) safePlay(a);
   };
 
   /* ───────────── songs that can't be played ───────────── */
@@ -282,7 +308,19 @@ export function AudioEngine() {
     plog("fail", { song: song.name, streak: failStreakRef.current, stop, unsupported: !!opts.unsupported });
     if (!stop) {
       toast(message, { tone: "error" }, opts.ttl);
-      setTimeout(() => usePlayer.getState().next(), 400);
+      setTimeout(() => {
+        // The listener may have picked something else in the meantime.
+        const playingId = () => selectCurrent(usePlayer.getState())?.id;
+        if (playingId() !== song.id) return;
+        usePlayer.getState().next();
+        // Nowhere to skip to (e.g. repeat-all on this one song).
+        if (playingId() === song.id && !usePlayer.getState().loadingSuggestions) {
+          retryOnPlayRef.current = true;
+          clearStall();
+          setLoading(false);
+          setPlaying(false);
+        }
+      }, 400);
       return;
     }
     failStreakRef.current = 0;
@@ -310,13 +348,52 @@ export function AudioEngine() {
     void state.loadSuggestionsAndAppend();
   }, [current?.id, queueLength, current]);
 
+  /* ───────────── prepare the next song ───────────── */
+
+  // Some songs need a lookup before they have a stream. Do that for the next
+  // one (only that one) while this one plays: a phone with its screen off may
+  // suspend the page if there is silence while a request runs between songs.
+  const nextSong = usePlayer((s) => s.queue[s.index + 1] ?? (s.repeat === "all" ? s.queue[0] : undefined));
+  const preparedRef = React.useRef("");
+  React.useEffect(() => {
+    if (!isPlaying || !nextSong || nextSong.id === current?.id || preparedRef.current === nextSong.id) return;
+    const viaYouTube = needsYtDlp(nextSong);
+    if (!viaYouTube && nextSong.downloadUrls?.length) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      preparedRef.current = nextSong.id;
+      if (viaYouTube) {
+        const twin = await findSaavnTwin(nextSong);
+        if (!cancelled && twin?.downloadUrls.length) patchQueueSong(nextSong.id, (s) => withTwin(s, twin));
+        return;
+      }
+      try {
+        const r = await fetch(`/api/song?id=${encodeURIComponent(nextSong.id)}`, { signal: timeoutSignal(15_000) });
+        const full = r.ok ? ((await r.json()) as Song) : null;
+        if (!cancelled && full?.downloadUrls?.length) {
+          patchQueueSong(nextSong.id, (s) => ({ ...full, id: s.id, reason: s.reason }));
+        }
+      } catch {
+        // Not fatal: the song is looked up again when its turn comes.
+      }
+    }, 2000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isPlaying, nextSong, current?.id]);
+
   /* ───────────── load the current song ───────────── */
+
+  // Which load is the latest. An async lookup only counts while it still is.
+  const loadSeqRef = React.useRef(0);
 
   // Load src when song changes — do NOT call play() here. canplay handler does it.
   React.useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
     if (!current) {
+      loadSeqRef.current += 1;
       clearStall();
       a.removeAttribute("src");
       a.load();
@@ -341,7 +418,11 @@ export function AudioEngine() {
     });
 
     retryOnPlayRef.current = false;
-    let cancelled = false;
+    resumeAtRef.current = 0;
+    // Not an effect cleanup: `current` also changes when its queue entry is
+    // patched, and that must not cancel the lookup for the same song.
+    const seq = ++loadSeqRef.current;
+    const superseded = () => seq !== loadSeqRef.current;
     const load = (s: Song) => {
       const [u, idx] = firstUrl(s, startQuality());
       if (!u) return false;
@@ -368,26 +449,17 @@ export function AudioEngine() {
     if (needsYtDlp(current)) {
       stopPrevious();
       findSaavnTwin(current).then((twin) => {
-        if (cancelled) return;
+        if (superseded()) return;
         plog("twin", { song: current.name, found: !!twin?.downloadUrls.length });
         if (twin?.downloadUrls.length) {
           // Keep the song's identity (likes, stats) — only borrow the audio.
-          const patched = (s: Song): Song => ({
-            ...s,
-            downloadUrls: twin.downloadUrls,
-            language: s.language || twin.language,
-            album: s.album?.id ? s.album : twin.album,
-            hasLyrics: twin.hasLyrics,
-          });
-          patchQueueSong(current.id, patched);
-          load(patched(current));
+          patchQueueSong(current.id, (s) => withTwin(s, twin));
+          load(withTwin(current, twin));
         } else {
           load(current);
         }
       });
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
 
     if (load(current)) return;
@@ -397,17 +469,15 @@ export function AudioEngine() {
     fetch(`/api/song?id=${encodeURIComponent(current.id)}`, { signal: timeoutSignal(15_000) })
       .then((r) => (r.ok ? r.json() : null))
       .then((full: Song | null) => {
-        if (cancelled) return;
+        if (superseded()) return;
         if (!full?.downloadUrls?.length) return giveUp();
-        patchQueueSong(current.id, () => ({ ...full, reason: current.reason }));
+        // Keep the id: a different one would look like another song and load twice.
+        patchQueueSong(current.id, () => ({ ...full, id: current.id, reason: current.reason }));
         load(full);
       })
       .catch(() => {
-        if (!cancelled) giveUp();
+        if (!superseded()) giveUp();
       });
-    return () => {
-      cancelled = true;
-    };
     // `reloadToken` re-runs this for the same song (see the play/pause effect).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, flushListen, setLoading, reloadToken]);
@@ -479,6 +549,11 @@ export function AudioEngine() {
     if (!a) return;
     a.currentTime = seekTo;
     listenRef.current.lastPos = seekTo;
+    // A song that has ended stays paused after a seek, so replaying it
+    // (repeat) needs an explicit play.
+    if (a.ended || (a.paused && a.readyState > 0)) {
+      if (wantPlayRef.current) safePlay(a, interruptedPauseRef.current);
+    }
   }, [seekToken, seekTo]);
 
   /* ───────────── Media Session (lock screen / media keys) ───────────── */
@@ -518,6 +593,13 @@ export function AudioEngine() {
       }
     };
   }, [setPlaying]);
+
+  // Says "playing" through the short gap between songs too, so the phone keeps
+  // the lock-screen controls (and this page) alive.
+  React.useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    navigator.mediaSession.playbackState = !current ? "none" : isPlaying ? "playing" : "paused";
+  }, [isPlaying, current]);
 
   /* ───────────── keyboard shortcuts ───────────── */
 
@@ -582,8 +664,11 @@ export function AudioEngine() {
       return;
     }
 
-    // Unsupported codec (code 4) or a stream that never started: step down in quality.
-    if (code === 4 || stalled) {
+    // Unsupported codec (code 4), a stream that never started, or one that broke
+    // off part-way (code 2, or stalled): step down in quality and carry on from
+    // where the song had got to.
+    if (code === 4 || code === 2 || stalled) {
+      if (a.currentTime > 0) resumeAtRef.current = a.currentTime;
       for (let i = qualityIdxRef.current + 1; i < QUALITY_PREF.length; i++) {
         const fallback = urlAt(song, i);
         if (!fallback) continue;
@@ -594,6 +679,16 @@ export function AudioEngine() {
       }
     }
     failSong(song, `Couldn't play “${song.name}” — skipped`);
+  };
+
+  /** The current song is over: count it as heard, then replay it or move on. */
+  const finishSong = () => {
+    clearStall();
+    flushListen("finished");
+    interruptedPauseRef.current = false;
+    // Repeat-one replays the same song, which must count as a new listen.
+    listenRef.current.lastPos = 0;
+    usePlayer.getState().songEnded();
   };
 
   return (
@@ -607,8 +702,13 @@ export function AudioEngine() {
         setLoading(false);
         if (wantPlayRef.current) safePlay(e.target as HTMLAudioElement, interruptedPauseRef.current);
       }}
-      onWaiting={() => setLoading(true)}
+      onWaiting={(e) => {
+        setLoading(true);
+        // Ran dry in the middle of a song. (Before that, loadUrl's timer is on.)
+        if ((e.target as HTMLAudioElement).readyState >= 1) armStall(STALL_MS);
+      }}
       onPlaying={(e) => {
+        clearStall();
         setLoading(false);
         interruptedPauseRef.current = false;
         const a = e.target as HTMLAudioElement;
@@ -617,20 +717,25 @@ export function AudioEngine() {
         failStreakRef.current = 0;
         usePlaybackIssue.getState().clear();
       }}
-      onLoadedMetadata={(e) => setDuration((e.target as HTMLAudioElement).duration || 0)}
+      onLoadedMetadata={(e) => {
+        const a = e.target as HTMLAudioElement;
+        setDuration(a.duration || 0);
+        if (resumeAtRef.current > 0) {
+          a.currentTime = resumeAtRef.current;
+          resumeAtRef.current = 0;
+        }
+      }}
       onTimeUpdate={(e) => {
         const t = (e.target as HTMLAudioElement).currentTime || 0;
         trackProgress(t);
         setCurrentTime(t);
       }}
-      onEnded={() => {
-        flushListen("finished");
-        interruptedPauseRef.current = false;
-        // Repeat-one replays the same song, which must count as a new listen.
-        listenRef.current.lastPos = 0;
-        next();
-      }}
-      onPause={() => {
+      onEnded={finishSong}
+      onPause={(e) => {
+        // Reaching the end, or clearing the source between songs, also fires
+        // "pause". Those are not interruptions by the phone.
+        const a = e.target as HTMLAudioElement;
+        if (a.ended || a.readyState === 0 || !a.getAttribute("src")) return;
         interruptedPauseRef.current = usePlayer.getState().isPlaying;
         if (interruptedPauseRef.current) {
           setLoading(false);

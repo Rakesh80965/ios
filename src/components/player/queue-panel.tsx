@@ -250,7 +250,8 @@ function ReorderableList({
             target === absoluteIndex && dragging !== absoluteIndex && "ring-1 ring-accent/60 bg-accent/10",
           )}
         >
-          <div className="h-8 w-4 grid place-items-center text-white/25 group-hover:text-white/55 cursor-grab active:cursor-grabbing">
+          {/* Drag and drop needs a mouse; the handle would do nothing on a phone. */}
+          <div className="h-8 w-4 grid touch:hidden place-items-center text-white/25 group-hover:text-white/55 cursor-grab active:cursor-grabbing">
             <GripVertical className="h-4 w-4" />
           </div>
           <Cover src={song.imageLow || song.image} className="h-11 w-11" rounded="rounded-md" />
@@ -261,12 +262,12 @@ function ReorderableList({
               <div className="text-[11px] text-accent/85 truncate mt-0.5">{song.reason}</div>
             )}
           </div>
-          <div className="text-[11.5px] text-white/45 tabular-nums shrink-0 group-hover:hidden">
+          <div className="text-[11.5px] text-white/45 tabular-nums shrink-0 group-hover:hidden touch:hidden">
             {song.duration ? formatTime(song.duration) : ""}
           </div>
           <button
             onClick={() => onRemove(absoluteIndex)}
-            className="h-7 w-7 hidden group-hover:grid place-items-center rounded-full hover:bg-white/10 text-white/60 shrink-0"
+            className="h-7 w-7 touch:h-9 touch:w-9 hidden group-hover:grid touch:grid place-items-center rounded-full hover:bg-white/10 text-white/60 shrink-0"
             aria-label={`Remove ${song.name} from queue`}
           >
             <X className="h-3.5 w-3.5" />

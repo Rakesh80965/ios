@@ -1,11 +1,21 @@
 "use client";
 import * as React from "react";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Search, X, ArrowUpLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ProfileMenu } from "@/components/shell/profile-menu";
 import { Brand } from "@/components/shell/brand";
+
+/**
+ * Reports ?q= whenever it changes. Separate and inside <Suspense> because
+ * useSearchParams would otherwise stop pages from being prerendered.
+ */
+function QuerySync({ onQuery }: { onQuery: (q: string) => void }) {
+  const query = useSearchParams().get("q") ?? "";
+  React.useEffect(() => onQuery(query), [query, onQuery]);
+  return null;
+}
 
 /**
  * Sticky top bar inside the main scroll area. Transparent over page headers,
@@ -18,8 +28,12 @@ export function TopBar() {
   const isSearch = pathname.startsWith("/search");
   const [q, setQ] = React.useState("");
   const [scrolled, setScrolled] = React.useState(false);
-  const syncQuery = React.useCallback(() => {
-    setQ(new URLSearchParams(window.location.search).get("q") ?? "");
+  // The query this box itself last put in the URL. Hearing about it again must
+  // not overwrite what has been typed since.
+  const sentRef = React.useRef<string | null>(null);
+  const syncQuery = React.useCallback((query: string) => {
+    if (query !== sentRef.current) setQ(query);
+    sentRef.current = null;
   }, []);
 
   // Frost the bar once the main panel scrolls.
@@ -37,15 +51,6 @@ export function TopBar() {
     document.getElementById("main-scroll")?.scrollTo({ top: 0 });
   }, [pathname]);
 
-  // Keep the search box in sync with route and browser-history navigation.
-  React.useEffect(() => {
-    syncQuery();
-  }, [pathname, syncQuery]);
-  React.useEffect(() => {
-    window.addEventListener("popstate", syncQuery);
-    return () => window.removeEventListener("popstate", syncQuery);
-  }, [syncQuery]);
-
   // Live results while typing on the search page.
   React.useEffect(() => {
     if (!isSearch) return;
@@ -54,6 +59,7 @@ export function TopBar() {
       if (current === q) return;
       const params = new URLSearchParams();
       if (q) params.set("q", q);
+      sentRef.current = q;
       router.replace(`/search${params.toString() ? `?${params}` : ""}`, { scroll: false });
     }, 280);
     return () => window.clearTimeout(id);
@@ -68,6 +74,10 @@ export function TopBar() {
           : "bg-transparent",
       )}
     >
+      {/* Keeps the box in step with links and back/forward. */}
+      <React.Suspense fallback={null}>
+        <QuerySync onQuery={syncQuery} />
+      </React.Suspense>
       <div className="hidden lg:flex items-center gap-1.5">
         <button
           onClick={() => router.back()}
@@ -208,7 +218,7 @@ function SearchBox({
   }, [open]);
 
   return (
-    <div ref={boxRef} className={cn("relative flex-1 max-w-[520px]", className)}>
+    <div ref={boxRef} className={cn("relative flex-1 min-w-0 max-w-[520px]", className)}>
       <div
         className={cn(
           "flex w-full items-center gap-2 rounded-full bg-white/[0.07] border border-white/[0.08] transition-all h-11",

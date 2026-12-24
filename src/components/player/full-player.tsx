@@ -90,13 +90,13 @@ function Sheet({ song, onClose }: { song: Song; onClose: () => void }) {
   const [panel, setPanel] = usePanel();
 
   return (
-    <div className="relative h-full flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div className="relative h-full flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <Header song={song} onClose={onClose} />
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 sm:gap-4 lg:gap-8 px-4 sm:px-8 lg:px-12 pb-4 lg:pb-8 overflow-y-auto overscroll-contain lg:overflow-visible">
+      <div className="flex-1 min-h-0 flex flex-col short:flex-row lg:flex-row gap-2 sm:gap-4 lg:gap-8 px-4 sm:px-8 lg:px-12 pb-4 lg:pb-8 overflow-y-auto overscroll-contain lg:overflow-visible">
         {/* Lyrics / queue. Mobile: takes the cover's place. Desktop: docks right. */}
         {panel && (
-          <aside className="order-1 lg:order-2 flex-1 lg:flex-none min-h-0 lg:w-[440px] flex flex-col rounded-3xl bg-black/25 border border-white/[0.08] backdrop-blur-xl overflow-hidden animate-fade-in">
+          <aside className="order-1 short:order-2 lg:order-2 flex-1 lg:flex-none min-h-0 lg:w-[440px] flex flex-col rounded-3xl bg-black/25 border border-white/[0.08] backdrop-blur-xl overflow-hidden animate-fade-in">
             <PanelTabs panel={panel} setPanel={setPanel} />
             <div className="flex-1 min-h-0">{panel === "lyrics" ? <LyricsPanel /> : <QueuePanel />}</div>
           </aside>
@@ -104,18 +104,26 @@ function Sheet({ song, onClose }: { song: Song; onClose: () => void }) {
 
         <div
           className={cn(
-            "order-2 lg:order-1 min-w-0 flex flex-col items-center",
-            panel ? "shrink-0 lg:flex-1 lg:justify-center" : "flex-1 justify-center",
+            "order-2 short:order-1 lg:order-1 min-w-0 flex flex-col items-center",
+            panel ? "shrink-0 short:flex-1 short:shrink short:justify-center lg:flex-1 lg:justify-center" : "flex-1 justify-center",
           )}
         >
-          <div className={cn("w-full min-h-0 max-w-[480px] flex flex-col", !panel && "flex-1 lg:flex-none")}>
-            <div className={cn("flex-1 min-h-0 items-center justify-center py-2 sm:py-6", panel ? "hidden lg:flex" : "flex")}>
+          <div className={cn(
+              "w-full min-h-0 max-w-[480px] flex flex-col",
+              // Sideways phone: cover on the left, everything else beside it.
+              !panel &&
+                "flex-1 lg:flex-none short:flex-none short:max-w-[760px] short:grid short:grid-cols-[auto_minmax(0,1fr)] short:gap-x-8 short:items-center",
+            )}>
+            <div className={cn(
+                "flex-1 min-h-0 items-center justify-center py-2 sm:py-6 short:py-0",
+                panel ? "hidden lg:flex short:hidden" : "flex short:row-span-4 short:w-[56dvh]",
+              )}>
               <Artwork song={song} />
             </div>
 
             <SongMeta song={song} compact={!!panel} />
-            <SeekBar size="thick" className="mt-4" />
-            <div className="flex justify-center mt-3">
+            <SeekBar size="thick" className="mt-4 short:mt-2" />
+            <div className="flex justify-center mt-3 short:mt-0">
               <TransportControls size="lg" />
             </div>
             <ActionRow song={song} panel={panel} setPanel={setPanel} />
@@ -135,7 +143,7 @@ function Header({ song, onClose }: { song: Song; onClose: () => void }) {
   const title = isSuggested ? song.reason || "Songs like what you're playing" : song.album?.name || "Now playing";
 
   return (
-    <div className="flex items-center justify-between gap-3 px-3 sm:px-6 h-16 shrink-0">
+    <div className="flex items-center justify-between gap-3 px-3 sm:px-6 h-16 short:h-12 shrink-0">
       <button
         onClick={onClose}
         className="h-10 w-10 grid place-items-center rounded-full hover:bg-white/10 text-white shrink-0"
@@ -185,7 +193,7 @@ function Artwork({ song }: { song: Song }) {
   return (
     <div
       className={cn(
-        "relative aspect-square w-[min(100%,460px,40dvh)] transition-transform duration-700 ease-[var(--ease-out-expo)]",
+        "relative aspect-square w-[min(100%,460px,40dvh)] short:w-full transition-transform duration-700 ease-[var(--ease-out-expo)]",
         isPlaying ? "scale-100" : "scale-[0.9]",
       )}
     >
@@ -271,7 +279,7 @@ function ActionRow({
       active ? "bg-white text-black" : "text-white/70 hover:text-white hover:bg-white/10",
     );
   return (
-    <div className="flex items-center justify-between gap-2 mt-4">
+    <div className="flex items-center justify-between gap-2 mt-4 short:mt-0">
       <ShareButton song={song} className="text-white/70" />
       <VolumeControl className="hidden lg:flex w-40" />
       <div className="flex items-center gap-1">
@@ -326,7 +334,7 @@ function UpNextPeek({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       onClick={onOpen}
-      className="hidden sm:flex items-center gap-3 mt-5 p-2 pr-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.06] text-left transition-colors"
+      className="hidden sm:flex short:hidden items-center gap-3 mt-5 p-2 pr-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.06] text-left transition-colors"
     >
       <Cover src={nextSong.imageLow || nextSong.image} className="h-10 w-10" rounded="rounded-md" />
       <div className="min-w-0 flex-1">
