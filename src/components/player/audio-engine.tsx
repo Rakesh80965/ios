@@ -18,6 +18,18 @@ const STALL_MS = 15_000;
 /** After this many songs in a row fail, stop instead of skipping through the whole queue. */
 const MAX_FAILED_SONGS = 3;
 
+/** A pause this soon after the page is hidden comes from the screen turning off. */
+const LOCK_PAUSE_MS = 2000;
+
+/** Download the next song once this one has played for a bit (not while flicking through songs). */
+const BUFFER_DELAY_MS = 8000;
+/** Longer tracks (hour-long mixes) are streamed: too big to hold in a phone's memory. */
+const MAX_BUFFER_SEC = 12 * 60;
+
+function setLockScreenState(state: MediaSessionPlaybackState) {
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = state;
+}
+
 /** Start lower on slow or data-saver connections so playback begins quickly. */
 function startQuality(): number {
   const c = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
@@ -134,6 +146,15 @@ export function AudioEngine() {
     wantPlayRef.current = isPlaying;
   }, [isPlaying]);
 
+  // Tell iOS this is a music player (Safari 16.4+), so it keeps going with the
+  // screen off and the silent switch on.
+  React.useEffect(() => {
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    try {
+      if (nav.audioSession) nav.audioSession.type = "playback";
+    } catch {}
+  }, []);
+
   /* ───────────── diagnostics (see lib/player-log.ts) ───────────── */
 
   React.useEffect(() => {
@@ -214,7 +235,9 @@ export function AudioEngine() {
         if (e.name === "AbortError") return;
         plog("play-rejected", { name: e.name, msg: e.message });
         if (e.name === "NotAllowedError") {
-          if (resumingInterruption) {
+          // Hidden (screen off, other app): nobody can tap now. Keep the intent
+          // and resume when the app is back, instead of ending up paused.
+          if (resumingInterruption || document.visibilityState === "hidden") {
             // Keep the original play intent: mobile browsers can reject a
             // resume while the phone still owns audio focus.
             interruptedPauseRef.current = true;
@@ -266,6 +289,9 @@ export function AudioEngine() {
     interruptedPauseRef.current = false;
     a.src = url;
     a.load();
+    // Free the previous song's downloaded copy, now that nothing plays it.
+    if (playingBlobRef.current && playingBlobRef.current !== url) URL.revokeObjectURL(playingBlobRef.current);
+    playingBlobRef.current = url.startsWith("blob:") ? url : "";
     armStall(needsYtDlp(song) ? STALL_MS * 2 : STALL_MS);
     // Ask for playback right away; the promise settles once data arrives. A
     // locked or backgrounded phone may not buffer (so never fire canplay) for
@@ -280,6 +306,11 @@ export function AudioEngine() {
   // The player stopped itself on a failure; the next press of play means "try again".
   const retryOnPlayRef = React.useRef(false);
   const interruptedPauseRef = React.useRef(false);
+  // When the page was last hidden, and when the phone last paused us.
+  const hiddenAtRef = React.useRef(0);
+  const pausedAtRef = React.useRef(0);
+  // Object URL of the downloaded song in the element, if it plays from one.
+  const playingBlobRef = React.useRef("");
   const resumeAfterInterruptionRef = React.useRef<() => void>(() => {});
   const [reloadToken, setReloadToken] = React.useState(0);
 
@@ -383,6 +414,46 @@ export function AudioEngine() {
     };
   }, [isPlaying, nextSong, current?.id]);
 
+  // Then download it whole. With the screen off a phone may freeze the page
+  // the moment one song ends, before a new request gets an answer; a song that
+  // is already here starts without the network.
+  const bufferedRef = React.useRef<{ stream: string; blobUrl: string } | null>(null);
+  const nextStream =
+    nextSong &&
+    nextSong.id !== current?.id &&
+    nextSong.downloadUrls?.length &&
+    !needsYtDlp(nextSong) &&
+    (nextSong.duration || 0) <= MAX_BUFFER_SEC
+      ? nextSong
+      : undefined;
+  const nextStreamKey = nextStream ? `${nextStream.id}|${nextStream.downloadUrls[0].url}` : "";
+  React.useEffect(() => {
+    // Not on slow or data-saver connections: the current song needs the line.
+    if (!isPlaying || !nextStream || startQuality() > 0) return;
+    const [stream] = firstUrl(nextStream, 0);
+    if (!stream || bufferedRef.current?.stream === stream) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const r = await fetch(stream, { signal: ctrl.signal });
+        if (r.status !== 200) return;
+        const blob = await r.blob();
+        if (ctrl.signal.aborted || !blob.size) return;
+        const old = bufferedRef.current?.blobUrl;
+        if (old && old !== playingBlobRef.current) URL.revokeObjectURL(old);
+        bufferedRef.current = { stream, blobUrl: URL.createObjectURL(blob) };
+        plog("buffered", { song: nextStream.name, bytes: blob.size });
+      } catch {
+        // Not fatal: the song is streamed as usual.
+      }
+    }, BUFFER_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, nextStreamKey]);
+
   /* ───────────── load the current song ───────────── */
 
   // Which load is the latest. An async lookup only counts while it still is.
@@ -427,7 +498,13 @@ export function AudioEngine() {
       const [u, idx] = firstUrl(s, startQuality());
       if (!u) return false;
       qualityIdxRef.current = idx;
-      loadUrl(u, s);
+      const ready = bufferedRef.current;
+      if (ready?.stream === u) {
+        bufferedRef.current = null; // loadUrl owns (and later frees) it from here
+        loadUrl(ready.blobUrl, s);
+      } else {
+        loadUrl(u, s);
+      }
       return true;
     };
     // Silence the previous song right away while the next one is prepared.
@@ -526,7 +603,16 @@ export function AudioEngine() {
     };
     resumeAfterInterruptionRef.current = resumeAfterInterruption;
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") resumeAfterInterruption();
+      if (document.visibilityState === "visible") {
+        resumeAfterInterruption();
+        return;
+      }
+      hiddenAtRef.current = Date.now();
+      // Some phones report the pause before saying that the page went away.
+      const a = audioRef.current;
+      if (a?.paused && interruptedPauseRef.current && Date.now() - pausedAtRef.current < LOCK_PAUSE_MS) {
+        safePlay(a, true);
+      }
     };
     window.addEventListener("focus", resumeAfterInterruption);
     window.addEventListener("pageshow", resumeAfterInterruption);
@@ -572,7 +658,16 @@ export function AudioEngine() {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     const ms = navigator.mediaSession;
     const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ["play", () => setPlaying(true)],
+      [
+        "play",
+        () => {
+          setPlaying(true);
+          // After an interruption `isPlaying` is still true, so the line above
+          // changes nothing. Start the element here, inside the tap.
+          const a = audioRef.current;
+          if (a?.getAttribute("src") && !a.error && !retryOnPlayRef.current) safePlay(a);
+        },
+      ],
       ["pause", () => setPlaying(false)],
       ["nexttrack", () => usePlayer.getState().next()],
       ["previoustrack", () => usePlayer.getState().prev()],
@@ -711,6 +806,7 @@ export function AudioEngine() {
         clearStall();
         setLoading(false);
         interruptedPauseRef.current = false;
+        setLockScreenState("playing");
         const a = e.target as HTMLAudioElement;
         plog("playing", { t: Math.round(a.currentTime), volume: a.volume, muted: a.muted });
         // Sound is coming out: whatever was wrong before is over.
@@ -739,6 +835,17 @@ export function AudioEngine() {
         interruptedPauseRef.current = usePlayer.getState().isPlaying;
         if (interruptedPauseRef.current) {
           setLoading(false);
+          pausedAtRef.current = Date.now();
+          // Really paused: the lock screen must offer "play", not "pause".
+          setLockScreenState("paused");
+          plog("interrupted", { t: Math.round(a.currentTime), hidden: document.hidden });
+          // Turning the screen off can itself pause the music. Carry on at once,
+          // while the page still runs. A later pause is a call or another app
+          // taking over the sound, and must not be fought.
+          if (document.hidden && Date.now() - hiddenAtRef.current < LOCK_PAUSE_MS) {
+            hiddenAtRef.current = 0; // once per screen-off
+            safePlay(a, true);
+          }
           // Some phones dispatch the focus/visibility event before this pause
           // event. Retry once after the event order has settled in that case.
           window.setTimeout(() => resumeAfterInterruptionRef.current(), 500);
